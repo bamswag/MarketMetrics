@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from anyio import CapacityLimiter, WouldBlock
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -16,6 +17,7 @@ from app.schemas.growth_projections import (
 from app.services.simulation_history import save_growth_projection_history
 
 router = APIRouter(prefix="/project", tags=["Projection"])
+_projection_capacity = CapacityLimiter(1)
 
 
 @router.post("/long-term", response_model=LongTermProjectionResponse)
@@ -25,6 +27,15 @@ async def project_long_term_growth(
     user: Optional[UserDB] = Depends(get_optional_current_user),
 ):
     from app.projections.engine import LongTermProjectionError, project_long_term
+
+    try:
+        _projection_capacity.acquire_nowait()
+    except WouldBlock:
+        raise HTTPException(
+            status_code=429,
+            detail="The projection service is busy. Please try again shortly.",
+            headers={"Retry-After": "2"},
+        )
 
     try:
         result = await project_long_term(payload)
@@ -39,3 +50,5 @@ async def project_long_term_growth(
         raise HTTPException(status_code=400, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    finally:
+        _projection_capacity.release()

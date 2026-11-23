@@ -2,10 +2,13 @@ import asyncio
 import json
 import os
 import tempfile
+import time
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
+
+import httpx
 
 try:
     from test_auth import BaseAPITestCase, ML_DEPENDENCIES_AVAILABLE, _generate_synthetic_rows
@@ -49,6 +52,212 @@ class ForecastModelCacheTests(unittest.TestCase):
                 training.load_trained_model("v3")
 
         self.assertEqual(list(training._loaded_model_cache.keys()), ["v3"])
+
+
+@unittest.skipUnless(ML_DEPENDENCIES_AVAILABLE, "ML dependencies are not installed")
+class RecursiveForecastFeatureTests(unittest.TestCase):
+    def test_incremental_features_match_full_frame_recomputation(self):
+        from app.forecasting.feature_engineering import (
+            RecursiveSymbolFeatureState,
+            build_latest_symbol_feature_snapshot,
+        )
+
+        rows = _generate_synthetic_rows(date(2022, 1, 3), 420, 100.0, 0.0018)
+        full_rows = list(rows)
+        state = RecursiveSymbolFeatureState(rows, symbol="AAPL", symbol_feature_symbols=[])
+
+        for step in range(90):
+            expected = build_latest_symbol_feature_snapshot(
+                full_rows,
+                symbol="AAPL",
+                symbol_feature_symbols=[],
+            )
+            actual = state.latest_snapshot()
+
+            self.assertEqual(set(actual), set(expected))
+            for feature, expected_value in expected.items():
+                self.assertAlmostEqual(actual[feature], expected_value, places=10, msg=feature)
+
+            previous = full_rows[-1]
+            predicted_close = float(previous["close"]) * (1.001 + (step * 0.00001))
+            next_row = {
+                "date": previous["date"] + timedelta(days=1),
+                "open": predicted_close,
+                "high": predicted_close,
+                "low": predicted_close,
+                "close": predicted_close,
+                "volume": previous["volume"],
+            }
+            full_rows.append(next_row)
+            state.append(next_row)
+
+    def test_model_loading_and_forecast_cpu_do_not_block_the_event_loop(self):
+        from app.forecasting import training
+        from app.forecasting.feature_engineering import (
+            build_benchmark_feature_snapshot,
+            build_latest_symbol_feature_snapshot,
+        )
+        from app.schemas.forecasts import PredictionRequest
+
+        rows = _generate_synthetic_rows(date(2022, 1, 3), 420, 100.0, 0.0018)
+        feature_columns = list(
+            {
+                **build_latest_symbol_feature_snapshot(rows, symbol="AAPL", symbol_feature_symbols=[]),
+                **build_benchmark_feature_snapshot({"SPY": rows, "QQQ": rows}),
+            }
+        )
+
+        class Model:
+            def predict(self, _frame):
+                return [0.001]
+
+        metadata = {
+            "featureColumns": feature_columns,
+            "symbolFeatureSymbols": [],
+            "metrics": {
+                "maePrice": 1.0,
+                "rmsePrice": 1.0,
+                "maeReturn": 1.0,
+                "directionalAccuracy": 0.5,
+            },
+            "modelVersion": "event-loop-test",
+            "trainedThroughDate": "2025-12-31",
+            "supportedDirectHorizons": [1],
+        }
+        model_bundle = {"directModels": {"1": Model()}, "primaryModel": Model()}
+
+        def slow_model_load(_version):
+            time.sleep(0.1)
+            return model_bundle, metadata, [], {}
+
+        async def scenario():
+            ticks = []
+            running = True
+
+            async def heartbeat():
+                while running:
+                    ticks.append(time.perf_counter())
+                    await asyncio.sleep(0.005)
+
+            forecast_days = [date(2024, 1, 2) + timedelta(days=day) for day in range(130)]
+            with patch.object(training, "load_trained_model", side_effect=slow_model_load), patch.object(
+                training,
+                "fetch_daily_bar_rows",
+                new=AsyncMock(return_value=rows),
+            ), patch.object(
+                training,
+                "fetch_market_calendar",
+                new=AsyncMock(return_value=forecast_days),
+            ):
+                heartbeat_task = asyncio.create_task(heartbeat())
+                await asyncio.sleep(0.02)
+                await training.predict_forecast(
+                    PredictionRequest(symbol="AAPL", horizonDays=90, historyWindowDays=365)
+                )
+                await asyncio.sleep(0.02)
+                running = False
+                await heartbeat_task
+
+            return max((later - earlier for earlier, later in zip(ticks, ticks[1:])), default=0.0)
+
+        max_gap = asyncio.run(scenario())
+        self.assertLess(max_gap, 0.1)
+
+    def test_flat_recursive_window_keeps_existing_value_error_contract(self):
+        from app.forecasting.feature_engineering import RecursiveSymbolFeatureState
+
+        rows = _generate_synthetic_rows(date(2022, 1, 3), 420, 100.0, 0.0018)
+        state = RecursiveSymbolFeatureState(rows, symbol="AAPL", symbol_feature_symbols=[])
+        close = float(rows[-1]["close"])
+        volume = rows[-1]["volume"]
+        next_date = rows[-1]["date"]
+        for _ in range(51):
+            next_date += timedelta(days=1)
+            state.append(
+                {
+                    "date": next_date,
+                    "open": close,
+                    "high": close,
+                    "low": close,
+                    "close": close,
+                    "volume": volume,
+                }
+            )
+
+        with self.assertRaisesRegex(ValueError, "Not enough historical data"):
+            state.latest_snapshot()
+
+
+class ForecastConcurrencyTests(unittest.TestCase):
+    @staticmethod
+    def _response_payload():
+        return {
+            "symbol": "AAPL",
+            "lastActualClose": 100.0,
+            "predictedNextDayReturn": 1.0,
+            "predictedNextDayClose": 101.0,
+            "forecastHorizonDays": 1,
+            "historicalSeries": [{"date": "2026-01-01", "close": 100.0}],
+            "forecastSeries": [
+                {
+                    "date": "2026-01-02",
+                    "predictedClose": 101.0,
+                    "predictedReturnPct": 1.0,
+                }
+            ],
+            "predictedReturnPctOverHorizon": 1.0,
+            "metrics": {
+                "maePrice": 1.0,
+                "rmsePrice": 1.0,
+                "maeReturn": 1.0,
+                "directionalAccuracy": 0.5,
+            },
+            "featureImportances": [],
+            "modelVersion": "test",
+            "trainedThroughDate": "2025-12-31",
+        }
+
+    def test_busy_forecast_is_rejected_and_capacity_is_released(self):
+        from app.main import app
+
+        async def scenario():
+            started = asyncio.Event()
+            release = asyncio.Event()
+            call_count = 0
+
+            async def slow_forecast(_payload):
+                nonlocal call_count
+                call_count += 1
+                if call_count == 1:
+                    started.set()
+                    await release.wait()
+                return self._response_payload()
+
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                with patch("app.forecasting.inference.predict_forecast", side_effect=slow_forecast):
+                    first = asyncio.create_task(
+                        client.post("/predict/forecast", json={"symbol": "AAPL", "horizonDays": 1})
+                    )
+                    await asyncio.wait_for(started.wait(), timeout=1)
+                    second = await client.post(
+                        "/predict/forecast",
+                        json={"symbol": "AAPL", "horizonDays": 1},
+                    )
+                    release.set()
+                    first_response = await asyncio.wait_for(first, timeout=1)
+                    third = await client.post(
+                        "/predict/forecast",
+                        json={"symbol": "AAPL", "horizonDays": 1},
+                    )
+
+            self.assertEqual(first_response.status_code, 200)
+            self.assertEqual(second.status_code, 429)
+            self.assertEqual(second.headers.get("retry-after"), "2")
+            self.assertEqual(third.status_code, 200)
+            self.assertEqual(call_count, 2)
+
+        asyncio.run(scenario())
 
 
 @unittest.skipUnless(ML_DEPENDENCIES_AVAILABLE, "ML dependencies are not installed")

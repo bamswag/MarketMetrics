@@ -11,7 +11,11 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.orm_models.admin_audit_log import AdminAuditLogDB
+from app.orm_models.alert_event import AlertEventDB
+from app.orm_models.price_alert import PriceAlertDB
+from app.orm_models.simulation_history import SimulationHistoryDB
 from app.orm_models.user import UserDB
+from app.orm_models.watchlist_item import WatchlistItemDB
 from app.schemas.admin import AdminAuditLogListResponse, AdminUserListResponse, AdminUserOut, AdminUserUpdate
 from app.services.auth import (
     _assign_signup_verification_token,
@@ -27,7 +31,7 @@ from app.services.email import send_password_reset_email, send_signup_verificati
 logger = logging.getLogger(__name__)
 
 
-def log_admin_action(
+def _stage_admin_action(
     db: Session,
     admin_user_id: str,
     action: str,
@@ -43,8 +47,28 @@ def log_admin_action(
         createdAt=datetime.utcnow(),
     )
     db.add(entry)
-    db.commit()
-    db.refresh(entry)
+    return entry
+
+
+def _commit_with_admin_action(
+    db: Session,
+    admin_user_id: str,
+    action: str,
+    target_user_id: Optional[str] = None,
+    details: Optional[str] = None,
+) -> AdminAuditLogDB:
+    try:
+        entry = _stage_admin_action(
+            db,
+            admin_user_id=admin_user_id,
+            action=action,
+            target_user_id=target_user_id,
+            details=details,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return entry
 
 
@@ -104,15 +128,14 @@ def update_user_admin(
         changes.append("emailVerifiedAt")
 
     if changes:
-        db.commit()
-        db.refresh(user)
-        log_admin_action(
+        _commit_with_admin_action(
             db,
             admin_user_id=admin_user_id,
             action="update_user",
             target_user_id=user.userID,
             details=f"Updated fields: {', '.join(changes)}",
         )
+        db.refresh(user)
 
     return user
 
@@ -126,71 +149,66 @@ def set_account_status(
     if user.isActive == active:
         return user
     user.isActive = active
-    db.commit()
-    db.refresh(user)
     action = "activate_user" if active else "deactivate_user"
-    log_admin_action(
+    _commit_with_admin_action(
         db,
         admin_user_id=admin_user_id,
         action=action,
         target_user_id=user.userID,
     )
+    db.refresh(user)
     return user
 
 
 def force_logout(db: Session, user: UserDB, admin_user_id: str) -> UserDB:
     user.sessionVersion = _next_session_version(user)
-    db.commit()
-    db.refresh(user)
-    log_admin_action(
+    _commit_with_admin_action(
         db,
         admin_user_id=admin_user_id,
         action="force_logout",
         target_user_id=user.userID,
     )
+    db.refresh(user)
     return user
 
 
 def promote_user(db: Session, user: UserDB, admin_user_id: str) -> UserDB:
     user.isAdmin = True
-    db.commit()
-    db.refresh(user)
-    log_admin_action(
+    _commit_with_admin_action(
         db,
         admin_user_id=admin_user_id,
         action="promote_to_admin",
         target_user_id=user.userID,
     )
+    db.refresh(user)
     return user
 
 
 def demote_user(db: Session, user: UserDB, admin_user_id: str) -> UserDB:
     user.isAdmin = False
-    db.commit()
-    db.refresh(user)
-    log_admin_action(
+    _commit_with_admin_action(
         db,
         admin_user_id=admin_user_id,
         action="demote_from_admin",
         target_user_id=user.userID,
     )
+    db.refresh(user)
     return user
 
 
 def resend_verification(db: Session, user: UserDB, admin_user_id: str) -> UserDB:
     verification_token = _assign_signup_verification_token(user)
-    db.commit()
+    _commit_with_admin_action(
+        db,
+        admin_user_id=admin_user_id,
+        action="resend_verification",
+        target_user_id=user.userID,
+    )
     db.refresh(user)
     send_signup_verification_email(
         user.email,
         user.displayName,
         _verification_url(verification_token),
-    )
-    log_admin_action(
-        db,
-        admin_user_id=admin_user_id,
-        action="resend_verification",
-        target_user_id=user.userID,
     )
     return user
 
@@ -199,32 +217,46 @@ def send_password_reset_admin(db: Session, user: UserDB, admin_user_id: str) -> 
     token = _generate_one_time_token()
     user.passwordResetTokenHash = _hash_one_time_token(token)
     user.passwordResetTokenExpiresAt = _password_reset_expiry()
-    db.commit()
-    send_password_reset_email(
-        user.email,
-        user.displayName,
-        _password_reset_url(token),
-    )
-    log_admin_action(
+    _commit_with_admin_action(
         db,
         admin_user_id=admin_user_id,
         action="send_password_reset",
         target_user_id=user.userID,
+    )
+    send_password_reset_email(
+        user.email,
+        user.displayName,
+        _password_reset_url(token),
     )
 
 
 def delete_user(db: Session, user: UserDB, admin_user_id: str) -> None:
     user_id = user.userID
     email = user.email
-    db.delete(user)
-    db.commit()
-    log_admin_action(
-        db,
-        admin_user_id=admin_user_id,
-        action="delete_user",
-        target_user_id=user_id,
-        details=f"Deleted account: {email}",
-    )
+    try:
+        db.query(AlertEventDB).filter(AlertEventDB.userID == user_id).delete(
+            synchronize_session=False
+        )
+        db.query(PriceAlertDB).filter(PriceAlertDB.userID == user_id).delete(
+            synchronize_session=False
+        )
+        db.query(WatchlistItemDB).filter(WatchlistItemDB.userID == user_id).delete(
+            synchronize_session=False
+        )
+        db.query(SimulationHistoryDB).filter(
+            SimulationHistoryDB.userID == user_id
+        ).delete(synchronize_session=False)
+        db.delete(user)
+        _commit_with_admin_action(
+            db,
+            admin_user_id=admin_user_id,
+            action="delete_user",
+            target_user_id=user_id,
+            details=f"Deleted account: {email}",
+        )
+    except Exception:
+        db.rollback()
+        raise
 
 
 def list_audit_logs(

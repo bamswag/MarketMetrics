@@ -15,7 +15,15 @@ class AlertEventDB(Base):
         ForeignKey("price_alerts.id", ondelete="CASCADE"),
         nullable=False,
     )
-    userID = Column(String, ForeignKey("users.userID"), nullable=False)
+    userID = Column(
+        String,
+        ForeignKey(
+            "users.userID",
+            name="fk_alert_events_user_id_users",
+            ondelete="CASCADE",
+        ),
+        nullable=False,
+    )
     symbol = Column(String, nullable=False)
     condition = Column(String, nullable=False)
     targetPrice = Column(Float, nullable=True)

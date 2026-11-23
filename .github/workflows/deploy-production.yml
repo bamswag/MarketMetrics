@@ -1,0 +1,99 @@
+name: Validate and deploy production
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marketmetrics-production
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Test production candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Test frontend chart utilities
+        working-directory: frontend
+        run: npm run test
+
+      - name: Build production frontend
+        working-directory: frontend
+        run: npm run build
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install backend dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run backend tests
+        env:
+          APP_ENV: testing
+          DATABASE_URL: sqlite:////tmp/marketmetrics-actions.db
+          JWT_SECRET: github-actions-test-secret-not-for-production
+          LOKY_MAX_CPU_COUNT: "2"
+        run: python -m unittest discover -s tests
+
+  deploy:
+    name: Deploy to OVH
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - name: Configure production SSH identity
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_PRIVATE_KEY"
+          test -n "$SSH_KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/marketmetrics_deploy
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/marketmetrics_deploy ~/.ssh/known_hosts
+
+      - name: Pull, migrate, rebuild, and restart production
+        env:
+          OVH_HOST: ${{ secrets.OVH_HOST }}
+          OVH_USER: ${{ secrets.OVH_USER }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test -n "$OVH_HOST"
+          test -n "$OVH_USER"
+          ssh \
+            -i ~/.ssh/marketmetrics_deploy \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            "$OVH_USER@$OVH_HOST" \
+            "set -euo pipefail; cd /opt/marketmetrics; test -z \"\$(git status --porcelain)\"; git fetch --prune origin main; git checkout main; git pull --ff-only origin main; test \"\$(git rev-parse HEAD)\" = '$EXPECTED_SHA'; ./scripts/deploy_ovh.sh"
+
+      - name: Verify public production health
+        run: curl --fail --show-error --silent --retry 6 --retry-delay 5 https://marketmetrics.dev/health

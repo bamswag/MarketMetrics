@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+import math
+from collections import deque
+from typing import Deque, Dict, Iterable, List, Optional, Sequence, Tuple
 
 
 TARGET_HORIZONS: Tuple[int, ...] = tuple(range(1, 11))
@@ -326,3 +328,138 @@ def build_latest_symbol_feature_snapshot(
     }
     result.update(_encode_symbol_features(symbol, symbol_feature_symbols or []))
     return result
+
+
+class RecursiveSymbolFeatureState:
+    """Maintain exact latest-row features without rebuilding the full history."""
+
+    _TAIL_ROWS = 51
+    _EMA_SPANS = (5, 10, 12, 20, 26)
+
+    def __init__(
+        self,
+        symbol_rows: List[dict],
+        *,
+        symbol: str,
+        symbol_feature_symbols: Optional[Sequence[str]] = None,
+    ):
+        frame = rows_to_frame(symbol_rows)
+        self._latest = build_latest_symbol_feature_snapshot(
+            symbol_rows,
+            symbol=symbol,
+            symbol_feature_symbols=symbol_feature_symbols,
+        )
+        close = frame["close"]
+        self._ema = {
+            span: float(close.ewm(span=span, adjust=False).mean().iloc[-1])
+            for span in self._EMA_SPANS
+        }
+        macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
+        self._macd_signal = float(macd.ewm(span=9, adjust=False).mean().iloc[-1])
+        self._rows: Deque[dict] = deque(symbol_rows[-self._TAIL_ROWS :], maxlen=self._TAIL_ROWS)
+        self._symbol = symbol
+        self._symbol_feature_symbols = symbol_feature_symbols or []
+
+    def append(self, row: dict) -> None:
+        close = float(row["close"])
+        for span in self._EMA_SPANS:
+            alpha = 2.0 / (span + 1.0)
+            self._ema[span] = (alpha * close) + ((1.0 - alpha) * self._ema[span])
+        macd = self._ema[12] - self._ema[26]
+        signal_alpha = 2.0 / 10.0
+        self._macd_signal = (signal_alpha * macd) + ((1.0 - signal_alpha) * self._macd_signal)
+        self._rows.append(row)
+        self._latest = None
+
+    def latest_snapshot(self) -> Dict[str, float]:
+        if self._latest is not None:
+            return dict(self._latest)
+
+        rows = list(self._rows)
+        opens = [float(row["open"]) for row in rows]
+        highs = [float(row["high"]) for row in rows]
+        lows = [float(row["low"]) for row in rows]
+        closes = [float(row["close"]) for row in rows]
+        volumes = [float(row.get("volume", 0)) for row in rows]
+        close = closes[-1]
+        previous_close = closes[-2]
+
+        returns = [(closes[index] / closes[index - 1]) - 1 for index in range(1, len(closes))]
+        volume_changes = [
+            (volumes[index] / volumes[index - 1]) - 1
+            for index in range(1, len(volumes))
+        ]
+        ranges = [max(high - low, 0.0) for high, low in zip(highs, lows)]
+        range_pcts = [value / price for value, price in zip(ranges, closes)]
+        true_ranges = [
+            max(
+                ranges[index],
+                abs(highs[index] - closes[index - 1]),
+                abs(lows[index] - closes[index - 1]),
+            )
+            for index in range(1, len(closes))
+        ]
+
+        def mean(values: Sequence[float]) -> float:
+            return sum(values) / len(values)
+
+        def sample_std(values: Sequence[float]) -> float:
+            if min(values) == max(values):
+                return 0.0
+            average = mean(values)
+            return math.sqrt(sum((value - average) ** 2 for value in values) / (len(values) - 1))
+
+        candle_range = ranges[-1]
+        upper_body = max(opens[-1], close)
+        lower_body = min(opens[-1], close)
+        latest: Dict[str, float] = {
+            "intraday_return": (close - opens[-1]) / opens[-1],
+            "overnight_gap": (opens[-1] - previous_close) / previous_close,
+            "range_pct": range_pcts[-1],
+            "close_position_in_range": ((close - lows[-1]) / candle_range) if candle_range else 0.5,
+            "body_pct": abs(close - opens[-1]) / close,
+            "upper_wick_pct": max(highs[-1] - upper_body, 0.0) / close,
+            "lower_wick_pct": max(lower_body - lows[-1], 0.0) / close,
+            "volume_change_1d": volume_changes[-1],
+            "true_range_ratio": true_ranges[-1] / close,
+            "atr_ratio_14": mean(true_ranges[-14:]) / close,
+        }
+        for lag in (1, 2, 5, 10, 20):
+            latest[f"return_{lag}d"] = (close / closes[-lag - 1]) - 1
+        for window in (5, 10, 20):
+            latest[f"volatility_{window}d"] = sample_std(returns[-window:]) * math.sqrt(252)
+            latest[f"range_mean_{window}d"] = mean(range_pcts[-window:])
+            latest[f"range_std_{window}d"] = sample_std(range_pcts[-window:])
+            latest[f"volume_std_{window}d"] = sample_std(volume_changes[-window:])
+        for window in (5, 10, 20, 50):
+            latest[f"sma_ratio_{window}"] = (close / mean(closes[-window:])) - 1
+        for span in (5, 10, 20):
+            latest[f"ema_ratio_{span}"] = (close / self._ema[span]) - 1
+        for window in (5, 20):
+            latest[f"relative_volume_{window}"] = volumes[-1] / mean(volumes[-window:])
+
+        deltas = [closes[index] - closes[index - 1] for index in range(len(closes) - 14, len(closes))]
+        average_gain = mean([max(delta, 0.0) for delta in deltas])
+        average_loss = mean([max(-delta, 0.0) for delta in deltas])
+        latest["rsi_14"] = 50.0 if average_loss == 0 else 100 - (100 / (1 + (average_gain / average_loss)))
+        latest["macd_gap"] = (self._ema[12] - self._ema[26]) - self._macd_signal
+
+        rolling_closes = closes[-20:]
+        rolling_mean = mean(rolling_closes)
+        rolling_std = sample_std(rolling_closes)
+        band_width = 4 * rolling_std
+        latest["bollinger_position"] = (
+            (close - (rolling_mean - (2 * rolling_std))) / band_width
+            if band_width
+            else math.nan
+        )
+        latest["day_of_week"] = rows[-1]["date"].weekday()
+        latest["month"] = rows[-1]["date"].month
+
+        if not all(math.isfinite(value) for value in latest.values()):
+            raise ValueError("Not enough historical data to generate prediction features.")
+
+        result = latest
+        result.update(_encode_symbol_features(self._symbol, self._symbol_feature_symbols))
+        self._latest = result
+        return dict(result)

@@ -2,7 +2,7 @@ import logging
 import os
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -12,6 +12,7 @@ from app.api.routes.admin import router as admin_router
 from app.api.routes.auth import router as auth_router
 from app.core.config import settings
 from app.core.database import database_runtime_summary
+from app.integrations.alpaca import market_data as alpaca_market_data
 
 logging.basicConfig(
     level=getattr(logging, settings.app_log_level, logging.INFO),
@@ -21,6 +22,17 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Market Metrics API")
+
+
+def _resolve_frontend_file(static_root: Path, requested_path: str):
+    resolved_root = static_root.resolve()
+    requested_file = (resolved_root / requested_path).resolve()
+    try:
+        requested_file.relative_to(resolved_root)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Not found")
+    return requested_file if requested_file.is_file() else None
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -66,8 +78,8 @@ if static_dir.is_dir():
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def frontend_app(full_path: str):
-        requested_file = static_dir / full_path
-        if requested_file.is_file():
+        requested_file = _resolve_frontend_file(static_dir, full_path)
+        if requested_file is not None:
             return FileResponse(requested_file)
         return FileResponse(static_dir / "index.html")
 else:
@@ -107,6 +119,16 @@ def log_runtime_environment() -> None:
             "JWT_SECRET must be set to a secure random value for production deployments. "
             "Generate one with: python -c \"import secrets; print(secrets.token_hex(32))\""
         )
+
+
+@app.on_event("startup")
+async def start_alpaca_http_client() -> None:
+    await alpaca_market_data.start_alpaca_http_client()
+
+
+@app.on_event("shutdown")
+async def close_alpaca_http_client() -> None:
+    await alpaca_market_data.close_alpaca_http_client()
 
 if __name__ == "__main__":
     import uvicorn

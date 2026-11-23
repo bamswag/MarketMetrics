@@ -412,7 +412,7 @@ Production summary:
 - PostgreSQL 18 runs as a private Compose service with a persistent named volume.
 - Alembic manages the production schema.
 - Alpaca, Brevo and Google OAuth remain external integrations.
-- Deployment is manual through `scripts/deploy_ovh.sh`.
+- Successful pushes to `main` are deployed through GitHub Actions; `scripts/deploy_ovh.sh` remains the shared manual/automatic deployment entry point.
 - The former Render services are not in the production request path.
 - The former Neon database is retained only temporarily as migration rollback.
 
@@ -428,8 +428,7 @@ These caches are not distributed — if multiple backend instances were running 
 
 ## Known Limitations
 
-- **No frontend automated tests.** The backend suite has 99 tests but there is no Jest/Vitest/RTL suite for the React frontend.
-- **No CI/CD pipeline.** Production updates are pulled and deployed manually on the OVH VPS.
+- **Limited frontend automated coverage.** Vitest covers the shared chart utilities, but component and end-to-end coverage should still be expanded.
 - **No API rate limiting.** All endpoints are currently unthrottled. Routes like `/auth/register`, `/auth/login`, and `/project/long-term` should have rate limits before the app is opened to heavy public traffic.
 - **Single market data provider.** All market data comes from Alpaca. If Alpaca is unavailable or a symbol is unsupported, those features fail.
 - **In-memory caches are not distributed.** Caches are per-process. A second backend instance would start with cold caches.

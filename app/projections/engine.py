@@ -3,7 +3,10 @@ from __future__ import annotations
 import math
 from calendar import monthrange
 from datetime import date, timedelta
+from functools import partial
 from typing import Dict, List, Optional, Sequence, Tuple
+
+from anyio import to_thread
 
 from app.integrations.alpaca.market_data import fetch_daily_bar_rows
 from app.schemas.growth_projections import (
@@ -275,19 +278,30 @@ def run_monte_carlo_projection(
             invested_capital += recurring_contribution
             projected_contribution_total += recurring_contribution
 
-        p10_series.append(float(np.percentile(portfolio_values, 10)))
-        p50_series.append(float(np.percentile(portfolio_values, 50)))
-        p90_series.append(float(np.percentile(portfolio_values, 90)))
+        p10, p50, p90 = np.percentile(portfolio_values, (10, 50, 90))
+        p10_series.append(float(p10))
+        p50_series.append(float(p50))
+        p90_series.append(float(p90))
 
     final_values = portfolio_values
+    if p10_series:
+        p10_end_value, p50_end_value, p90_end_value = (
+            p10_series[-1],
+            p50_series[-1],
+            p90_series[-1],
+        )
+    else:
+        p10_end_value, p50_end_value, p90_end_value = (
+            float(value) for value in np.percentile(final_values, (10, 50, 90))
+        )
 
     return {
         "p10Series": p10_series,
         "p50Series": p50_series,
         "p90Series": p90_series,
-        "p10EndValue": float(np.percentile(final_values, 10)),
-        "p50EndValue": float(np.percentile(final_values, 50)),
-        "p90EndValue": float(np.percentile(final_values, 90)),
+        "p10EndValue": p10_end_value,
+        "p50EndValue": p50_end_value,
+        "p90EndValue": p90_end_value,
         "bestCaseEndValue": float(np.max(final_values)),
         "worstCaseEndValue": float(np.min(final_values)),
         "probabilityOfProfit": float(np.mean(final_values > invested_capital)),
@@ -422,14 +436,18 @@ async def project_long_term(request: LongTermProjectionRequest) -> LongTermProje
         contribution_frequency=request.contributionFrequency,
     )
 
-    monte_carlo = run_monte_carlo_projection(
-        initial_amount=request.initialAmount,
-        projection_months=projection_months,
-        annual_return=baseline_return,
-        annual_volatility=annual_volatility,
-        recurring_contribution=request.recurringContribution,
-        contribution_frequency=request.contributionFrequency,
-        simulation_runs=request.simulationRuns,
+    monte_carlo = await to_thread.run_sync(
+        partial(
+            run_monte_carlo_projection,
+            initial_amount=request.initialAmount,
+            projection_months=projection_months,
+            annual_return=baseline_return,
+            annual_volatility=annual_volatility,
+            recurring_contribution=request.recurringContribution,
+            contribution_frequency=request.contributionFrequency,
+            simulation_runs=request.simulationRuns,
+        ),
+        abandon_on_cancel=False,
     )
 
     monthly_chart_data = [

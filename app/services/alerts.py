@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import case, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.orm_models.alert_event import AlertEventDB
@@ -11,46 +12,87 @@ from app.orm_models.price_alert import PriceAlertDB
 from app.schemas.alerts import AlertStatus, PriceAlertCreate
 
 
-def create_alert(db: Session, user_id: str, payload: PriceAlertCreate) -> PriceAlertDB:
-    # Duplicate check — service-layer enforcement
+def _find_duplicate_alert(
+    db: Session,
+    *,
+    user_id: str,
+    symbol: str,
+    condition: str,
+    target_price: Optional[float],
+    reference_price: Optional[float],
+    lower_bound: Optional[float],
+    upper_bound: Optional[float],
+    exclude_id: Optional[str] = None,
+) -> Optional[PriceAlertDB]:
     query = (
         db.query(PriceAlertDB)
         .filter(
             PriceAlertDB.userID == user_id,
-            PriceAlertDB.symbol == payload.symbol,
-            PriceAlertDB.condition == payload.condition.value,
+            PriceAlertDB.symbol == symbol,
+            PriceAlertDB.condition == condition,
         )
     )
-
-    if payload.condition.value in ("above", "below"):
-        query = query.filter(PriceAlertDB.targetPrice == payload.targetPrice)
-    elif payload.condition.value == "percent_change":
+    if exclude_id is not None:
+        query = query.filter(PriceAlertDB.id != exclude_id)
+    if condition in ("above", "below"):
+        query = query.filter(PriceAlertDB.targetPrice == target_price)
+    elif condition == "percent_change":
         query = query.filter(
-            PriceAlertDB.targetPrice == payload.targetPrice,
-            PriceAlertDB.referencePrice == payload.referencePrice,
+            PriceAlertDB.targetPrice == target_price,
+            PriceAlertDB.referencePrice == reference_price,
         )
-    elif payload.condition.value == "range_exit":
+    elif condition == "range_exit":
         query = query.filter(
-            PriceAlertDB.lowerBound == payload.lowerBound,
-            PriceAlertDB.upperBound == payload.upperBound,
+            PriceAlertDB.lowerBound == lower_bound,
+            PriceAlertDB.upperBound == upper_bound,
         )
+    return query.first()
 
-    existing = query.first()
+
+def _duplicate_alert_error(
+    symbol: str,
+    condition: str,
+    target_price: Optional[float],
+    lower_bound: Optional[float],
+    upper_bound: Optional[float],
+) -> ValueError:
+    if condition == "range_exit":
+        return ValueError(
+            f"You already have an alert for {symbol} "
+            f"range exit ${lower_bound:.2f}–${upper_bound:.2f}"
+        )
+    return ValueError(
+        f"You already have an alert for {symbol} "
+        f"{condition} ${target_price:.2f}"
+    )
+
+
+def create_alert(db: Session, user_id: str, payload: PriceAlertCreate) -> PriceAlertDB:
+    condition = payload.condition.value
+    existing = _find_duplicate_alert(
+        db,
+        user_id=user_id,
+        symbol=payload.symbol,
+        condition=condition,
+        target_price=payload.targetPrice,
+        reference_price=payload.referencePrice,
+        lower_bound=payload.lowerBound,
+        upper_bound=payload.upperBound,
+    )
+
     if existing:
-        if payload.condition.value == "range_exit":
-            raise ValueError(
-                f"You already have an alert for {payload.symbol} "
-                f"range exit ${payload.lowerBound:.2f}–${payload.upperBound:.2f}"
-            )
-        raise ValueError(
-            f"You already have an alert for {payload.symbol} "
-            f"{payload.condition.value} ${payload.targetPrice:.2f}"
+        raise _duplicate_alert_error(
+            payload.symbol,
+            condition,
+            payload.targetPrice,
+            payload.lowerBound,
+            payload.upperBound,
         )
 
     alert = PriceAlertDB(
         userID=user_id,
         symbol=payload.symbol,
-        condition=payload.condition.value,
+        condition=condition,
         targetPrice=payload.targetPrice,
         referencePrice=payload.referencePrice,
         lowerBound=payload.lowerBound,
@@ -60,7 +102,29 @@ def create_alert(db: Session, user_id: str, payload: PriceAlertCreate) -> PriceA
         isActive=True,
     )
     db.add(alert)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        duplicate = _find_duplicate_alert(
+            db,
+            user_id=user_id,
+            symbol=payload.symbol,
+            condition=condition,
+            target_price=payload.targetPrice,
+            reference_price=payload.referencePrice,
+            lower_bound=payload.lowerBound,
+            upper_bound=payload.upperBound,
+        )
+        if duplicate:
+            raise _duplicate_alert_error(
+                payload.symbol,
+                condition,
+                payload.targetPrice,
+                payload.lowerBound,
+                payload.upperBound,
+            )
+        raise
     db.refresh(alert)
     return alert
 
@@ -189,21 +253,24 @@ def update_alert(
     new_condition = condition if condition is not None else alert.condition
 
     if target_price is not None or condition is not None:
-        duplicate = (
-            db.query(PriceAlertDB)
-            .filter(
-                PriceAlertDB.id != alert_id,
-                PriceAlertDB.userID == user_id,
-                PriceAlertDB.symbol == alert.symbol,
-                PriceAlertDB.condition == new_condition,
-                PriceAlertDB.targetPrice == new_target,
-            )
-            .first()
+        duplicate = _find_duplicate_alert(
+            db,
+            user_id=user_id,
+            symbol=alert.symbol,
+            condition=new_condition,
+            target_price=new_target,
+            reference_price=alert.referencePrice,
+            lower_bound=alert.lowerBound,
+            upper_bound=alert.upperBound,
+            exclude_id=alert_id,
         )
         if duplicate:
-            raise ValueError(
-                f"You already have an alert for {alert.symbol} "
-                f"{new_condition} ${new_target:.2f}"
+            raise _duplicate_alert_error(
+                alert.symbol,
+                new_condition,
+                new_target,
+                alert.lowerBound,
+                alert.upperBound,
             )
 
         if target_price is not None:
@@ -217,8 +284,35 @@ def update_alert(
     if expires_at is not None:
         alert.expiresAt = expires_at
 
+    symbol = alert.symbol
+    reference_price = alert.referencePrice
+    lower_bound = alert.lowerBound
+    upper_bound = alert.upperBound
     alert.updatedAt = datetime.utcnow()
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        duplicate = _find_duplicate_alert(
+            db,
+            user_id=user_id,
+            symbol=symbol,
+            condition=new_condition,
+            target_price=new_target,
+            reference_price=reference_price,
+            lower_bound=lower_bound,
+            upper_bound=upper_bound,
+            exclude_id=alert_id,
+        )
+        if duplicate:
+            raise _duplicate_alert_error(
+                symbol,
+                new_condition,
+                new_target,
+                lower_bound,
+                upper_bound,
+            )
+        raise
     db.refresh(alert)
     return alert
 

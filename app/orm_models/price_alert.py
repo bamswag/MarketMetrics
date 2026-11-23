@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     String,
+    text,
 )
 from app.core.database import Base
 
@@ -18,7 +19,16 @@ class PriceAlertDB(Base):
     __tablename__ = "price_alerts"
 
     id = Column(String, primary_key=True, default=lambda: str(uuid4()))
-    userID = Column(String, ForeignKey("users.userID"), nullable=False, index=True)
+    userID = Column(
+        String,
+        ForeignKey(
+            "users.userID",
+            name="fk_price_alerts_user_id_users",
+            ondelete="CASCADE",
+        ),
+        nullable=False,
+        index=True,
+    )
 
     symbol = Column(String, nullable=False, index=True)
     condition = Column(String, nullable=False)
@@ -55,5 +65,37 @@ class PriceAlertDB(Base):
             "userID",
             "symbol",
             "isActive",
+        ),
+        Index(
+            "uq_price_alert_above_below",
+            "userID",
+            "symbol",
+            "condition",
+            "targetPrice",
+            unique=True,
+            sqlite_where=text("condition IN ('above', 'below')"),
+            postgresql_where=text("condition IN ('above', 'below')"),
+        ),
+        Index(
+            "uq_price_alert_percent_change",
+            "userID",
+            "symbol",
+            "condition",
+            "targetPrice",
+            "referencePrice",
+            unique=True,
+            sqlite_where=text("condition = 'percent_change'"),
+            postgresql_where=text("condition = 'percent_change'"),
+        ),
+        Index(
+            "uq_price_alert_range_exit",
+            "userID",
+            "symbol",
+            "condition",
+            "lowerBound",
+            "upperBound",
+            unique=True,
+            sqlite_where=text("condition = 'range_exit'"),
+            postgresql_where=text("condition = 'range_exit'"),
         ),
     )

@@ -1,5 +1,6 @@
 from typing import Any, Dict, Optional
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.integrations.alpaca.market_data import fetch_snapshots
@@ -43,7 +44,21 @@ def add_watchlist_item(db: Session, user_id: str, symbol: str) -> WatchlistItemD
         symbol=symbol,
     )
     db.add(item)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        duplicate = (
+            db.query(WatchlistItemDB)
+            .filter(
+                WatchlistItemDB.userID == user_id,
+                WatchlistItemDB.symbol == symbol,
+            )
+            .first()
+        )
+        if duplicate:
+            raise ValueError("Symbol already exists in watchlist")
+        raise
     db.refresh(item)
     return item
 

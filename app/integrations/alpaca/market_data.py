@@ -15,6 +15,21 @@ class AlpacaMarketDataError(Exception):
 
 _CRYPTO_SNAPSHOT_BATCH_SIZE = 50
 _HISTORICAL_BARS_BATCH_SIZE = 50
+_http_client: Optional[httpx.AsyncClient] = None
+
+
+async def start_alpaca_http_client() -> None:
+    global _http_client
+    if _http_client is None or _http_client.is_closed:
+        _http_client = httpx.AsyncClient()
+
+
+async def close_alpaca_http_client() -> None:
+    global _http_client
+    client = _http_client
+    _http_client = None
+    if client is not None and not client.is_closed:
+        await client.aclose()
 
 
 def _require_credentials() -> Dict[str, str]:
@@ -37,9 +52,24 @@ async def _request_json(
     timeout: float = 20.0,
 ) -> Dict[str, Any]:
     headers = _require_credentials()
+    url = f"{base_url.rstrip('/')}/{path.lstrip('/')}"
+    client = _http_client
 
-    async with httpx.AsyncClient(base_url=base_url, headers=headers, timeout=timeout) as client:
-        response = await client.get(path, params=params)
+    if client is None or client.is_closed:
+        async with httpx.AsyncClient() as temporary_client:
+            response = await temporary_client.get(
+                url,
+                params=params,
+                headers=headers,
+                timeout=timeout,
+            )
+    else:
+        response = await client.get(
+            url,
+            params=params,
+            headers=headers,
+            timeout=timeout,
+        )
 
     if response.status_code != 200:
         message = response.text.strip() or f"HTTP {response.status_code}"

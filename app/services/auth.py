@@ -149,7 +149,13 @@ def register_user(db: Session, email: str, password: str, display_name: str) -> 
     )
     verification_token = _assign_signup_verification_token(user)
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if db.query(UserDB).filter(UserDB.email == normalized_email).first():
+            raise ValueError("Email already registered")
+        raise
     db.refresh(user)
     send_signup_verification_email(
         user.email,

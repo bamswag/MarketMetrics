@@ -7,14 +7,17 @@ import os
 import warnings
 from collections import OrderedDict
 from datetime import date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from anyio import to_thread
+
 from app.core.config import settings
 from app.forecasting.feature_engineering import (
+    RecursiveSymbolFeatureState,
     TARGET_HORIZONS,
     build_benchmark_feature_snapshot,
-    build_latest_symbol_feature_snapshot,
     build_training_dataset,
 )
 from app.integrations.alpaca.market_data import (
@@ -1164,8 +1167,81 @@ def _coerce_feature_frame(feature_columns: List[str], row: Dict[str, float]):
     return pd.DataFrame([{column: row.get(column, 0.0) for column in feature_columns}])
 
 
+def _generate_recursive_forecast(
+    request: PredictionRequest,
+    *,
+    model_bundle,
+    metadata: dict,
+    symbol: str,
+    symbol_rows: List[dict],
+    benchmark_rows: Dict[str, List[dict]],
+    forecast_dates: List[date],
+):
+    feature_columns = metadata.get("featureColumns") or []
+    if not feature_columns:
+        raise PredictionModelError("Stored model metadata is missing feature columns.")
+
+    symbol_feature_symbols = metadata.get("symbolFeatureSymbols") or []
+    benchmark_snapshot = build_benchmark_feature_snapshot(benchmark_rows)
+    last_actual_close = float(symbol_rows[-1]["close"])
+    direct_models = model_bundle.get("directModels", {})
+    available_direct_horizons = sorted(int(key) for key in direct_models.keys()) or [1]
+    primary_model = direct_models.get("1") or model_bundle.get("primaryModel")
+    if primary_model is None:
+        raise PredictionModelError("Stored forecasting model bundle is missing the primary model.")
+
+    recursive_state = RecursiveSymbolFeatureState(
+        symbol_rows,
+        symbol=symbol,
+        symbol_feature_symbols=symbol_feature_symbols,
+    )
+    latest_actual_features = recursive_state.latest_snapshot()
+    base_feature_row = _coerce_feature_frame(feature_columns, {**latest_actual_features, **benchmark_snapshot})
+    recursive_closes: List[float] = []
+    previous_close = last_actual_close
+    previous_volume = symbol_rows[-1].get("volume", 0)
+    for forecast_date in forecast_dates:
+        latest_symbol_features = recursive_state.latest_snapshot()
+        feature_row = _coerce_feature_frame(feature_columns, {**latest_symbol_features, **benchmark_snapshot})
+        predicted_return = float(primary_model.predict(feature_row)[0])
+        predicted_close = previous_close * (1 + predicted_return)
+        recursive_closes.append(predicted_close)
+
+        recursive_state.append(
+            {
+                "date": forecast_date,
+                "open": predicted_close,
+                "high": predicted_close,
+                "low": predicted_close,
+                "close": predicted_close,
+                "volume": previous_volume,
+            }
+        )
+        previous_close = predicted_close
+
+    forecast_method_used = "recursive_1d"
+    model_type = metadata.get("modelType")
+    if request.horizonDays == 1 and "1" in direct_models:
+        direct_return = float(direct_models["1"].predict(base_feature_row)[0])
+        recursive_closes = [last_actual_close * (1 + direct_return)]
+        forecast_method_used = "direct_1d"
+        model_type = metadata.get("directHorizonModelTypes", {}).get("1", model_type)
+    elif request.horizonDays in DIRECT_HORIZONS and str(request.horizonDays) in direct_models:
+        direct_return = float(direct_models[str(request.horizonDays)].predict(base_feature_row)[0])
+        anchored_terminal_close = last_actual_close * (1 + direct_return)
+        recursive_closes = _apply_recursive_anchor(last_actual_close, recursive_closes, anchored_terminal_close)
+        forecast_method_used = f"direct_{request.horizonDays}d_anchored"
+        model_type = metadata.get("directHorizonModelTypes", {}).get(str(request.horizonDays), model_type)
+
+    return recursive_closes, last_actual_close, forecast_method_used, model_type, available_direct_horizons
+
+
 async def predict_forecast(request: PredictionRequest) -> PredictionResponse:
-    model_bundle, metadata, feature_importances, interval_calibration = load_trained_model(request.modelVersion)
+    model_bundle, metadata, feature_importances, interval_calibration = await to_thread.run_sync(
+        load_trained_model,
+        request.modelVersion,
+        abandon_on_cancel=False,
+    )
     asset_class = get_symbol_asset_class(request.symbol)
     symbol = normalize_catalog_symbol(request.symbol, asset_class)
 
@@ -1186,66 +1262,26 @@ async def predict_forecast(request: PredictionRequest) -> PredictionResponse:
     except Exception as exc:
         raise PredictionModelError(str(exc))
 
-    feature_columns = metadata.get("featureColumns") or []
-    if not feature_columns:
-        raise PredictionModelError("Stored model metadata is missing feature columns.")
-
-    symbol_feature_symbols = metadata.get("symbolFeatureSymbols") or []
-    benchmark_snapshot = build_benchmark_feature_snapshot(benchmark_rows)
-    synthetic_rows = list(symbol_rows)
-    last_actual_close = float(symbol_rows[-1]["close"])
-
     forecast_dates = await _forecast_dates(symbol_rows[-1]["date"], request.horizonDays)
-    direct_models = model_bundle.get("directModels", {})
-    available_direct_horizons = sorted(int(key) for key in direct_models.keys()) or [1]
-    primary_model = direct_models.get("1") or model_bundle.get("primaryModel")
-    if primary_model is None:
-        raise PredictionModelError("Stored forecasting model bundle is missing the primary model.")
-
-    latest_actual_features = build_latest_symbol_feature_snapshot(
-        symbol_rows,
-        symbol=symbol,
-        symbol_feature_symbols=symbol_feature_symbols,
-    )
-    base_feature_row = _coerce_feature_frame(feature_columns, {**latest_actual_features, **benchmark_snapshot})
-
-    recursive_closes: List[float] = []
-    for forecast_date in forecast_dates:
-        latest_symbol_features = build_latest_symbol_feature_snapshot(
-            synthetic_rows,
+    (
+        recursive_closes,
+        last_actual_close,
+        forecast_method_used,
+        model_type,
+        available_direct_horizons,
+    ) = await to_thread.run_sync(
+        partial(
+            _generate_recursive_forecast,
+            request,
+            model_bundle=model_bundle,
+            metadata=metadata,
             symbol=symbol,
-            symbol_feature_symbols=symbol_feature_symbols,
-        )
-        feature_row = _coerce_feature_frame(feature_columns, {**latest_symbol_features, **benchmark_snapshot})
-        predicted_return = float(primary_model.predict(feature_row)[0])
-        previous_close = float(synthetic_rows[-1]["close"])
-        predicted_close = previous_close * (1 + predicted_return)
-        recursive_closes.append(predicted_close)
-
-        synthetic_rows.append(
-            {
-                "date": forecast_date,
-                "open": predicted_close,
-                "high": predicted_close,
-                "low": predicted_close,
-                "close": predicted_close,
-                "volume": synthetic_rows[-1].get("volume", 0),
-            }
-        )
-
-    forecast_method_used = "recursive_1d"
-    model_type = metadata.get("modelType")
-    if request.horizonDays == 1 and "1" in direct_models:
-        direct_return = float(direct_models["1"].predict(base_feature_row)[0])
-        recursive_closes = [last_actual_close * (1 + direct_return)]
-        forecast_method_used = "direct_1d"
-        model_type = metadata.get("directHorizonModelTypes", {}).get("1", model_type)
-    elif request.horizonDays in DIRECT_HORIZONS and str(request.horizonDays) in direct_models:
-        direct_return = float(direct_models[str(request.horizonDays)].predict(base_feature_row)[0])
-        anchored_terminal_close = last_actual_close * (1 + direct_return)
-        recursive_closes = _apply_recursive_anchor(last_actual_close, recursive_closes, anchored_terminal_close)
-        forecast_method_used = f"direct_{request.horizonDays}d_anchored"
-        model_type = metadata.get("directHorizonModelTypes", {}).get(str(request.horizonDays), model_type)
+            symbol_rows=symbol_rows,
+            benchmark_rows=benchmark_rows,
+            forecast_dates=forecast_dates,
+        ),
+        abandon_on_cancel=False,
+    )
 
     forecast_series: List[ForecastSeriesPoint] = []
     previous_close = last_actual_close

@@ -6,6 +6,10 @@ import asyncio
 import json
 
 from app.forecasting.training import train_random_forest_forecaster
+from app.integrations.alpaca.market_data import (
+    close_alpaca_http_client,
+    start_alpaca_http_client,
+)
 
 
 def parse_args():
@@ -32,12 +36,16 @@ def parse_args():
 
 async def main():
     args = parse_args()
-    metadata = await train_random_forest_forecaster(
-        symbols=args.symbols,
-        version=args.version,
-        lookback_days=args.lookback_days,
-    )
-    print(json.dumps(metadata, indent=2))
+    await start_alpaca_http_client()
+    try:
+        metadata = await train_random_forest_forecaster(
+            symbols=args.symbols,
+            version=args.version,
+            lookback_days=args.lookback_days,
+        )
+        print(json.dumps(metadata, indent=2))
+    finally:
+        await close_alpaca_http_client()
 
 
 if __name__ == "__main__":

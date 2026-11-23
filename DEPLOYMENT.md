@@ -169,6 +169,33 @@ Expected response:
 
 The application refuses to start in production if `DATABASE_URL` is missing or `JWT_SECRET` is missing, insecure or still a template value.
 
+### Automatic deployment after a push
+
+`.github/workflows/deploy-production.yml` validates and deploys every successful push to `main`. It runs the frontend tests and production build, runs the backend test suite, then connects to the VPS and executes the same `scripts/deploy_ovh.sh` used for manual deployments.
+
+Configure a protected GitHub environment named `production` and add these environment secrets:
+
+| Secret | Value |
+|---|---|
+| `OVH_HOST` | The OVH VPS hostname or IP address. |
+| `OVH_USER` | The unprivileged deployment account, currently `ubuntu`. |
+| `OVH_SSH_PRIVATE_KEY` | A dedicated ED25519 private key used only by GitHub Actions. |
+| `OVH_SSH_KNOWN_HOSTS` | The verified SSH host-key line for the OVH server. |
+
+Generate a dedicated key locally without overwriting an existing SSH identity:
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/marketmetrics_github_actions -C marketmetrics-github-actions
+```
+
+Append the contents of `~/.ssh/marketmetrics_github_actions.pub` to `/home/ubuntu/.ssh/authorized_keys` on the VPS. Store the private-key contents as `OVH_SSH_PRIVATE_KEY`; never commit either key to the repository.
+
+Verify the VPS host-key fingerprint through the OVH control panel or console before saving its `known_hosts` entry. Do not disable strict host-key checking.
+
+The remote checkout must be clean. If tracked server-only edits exist, the workflow deliberately stops rather than overwriting them. `.env.production` remains untracked and is not affected.
+
+Deployments are serialized by both GitHub Actions concurrency and a server-side lock. The existing `marketmetrics_postgres_data` volume is retained; the automation starts the existing database, waits for it to become healthy, applies Alembic migrations, rebuilds the application, and verifies `https://marketmetrics.dev/health`.
+
 ## 7. DNS and HTTPS
 
 Namecheap DNS points the domain to the OVH VPS:
