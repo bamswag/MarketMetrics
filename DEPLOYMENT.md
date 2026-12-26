@@ -169,9 +169,15 @@ Expected response:
 
 The application refuses to start in production if `DATABASE_URL` is missing or `JWT_SECRET` is missing, insecure or still a template value.
 
-### Automatic deployment after a push
+### Deploy from your computer
 
-`.github/workflows/deploy-production.yml` validates and deploys every successful push to `main`. It runs the frontend tests and production build, runs the backend test suite, then connects to the VPS and executes the same `scripts/deploy_ovh.sh` used for manual deployments.
+Pushes to `main` run validation only. To deploy the latest remote `main` to OVH, authenticate with the GitHub CLI using an account with Actions write access and run:
+
+```bash
+gh workflow run deploy-production.yml --repo bamswag/MarketMetrics --ref main
+```
+
+Follow the run in GitHub Actions. After the frontend tests, production build and backend tests pass, the workflow runs `scripts/deploy_ovh.sh` on the VPS and checks public health.
 
 Configure a protected GitHub environment named `production` and add these environment secrets:
 
@@ -376,7 +382,7 @@ The deployment is appropriate for a final-year project, but it is not a highly a
 - PostgreSQL has no replica or automatic failover.
 - Automated off-server backups and restore drills still need to be established.
 - Application monitoring and alerting are limited.
-- Deployments are manual; there is no CI/CD pipeline.
+- GitHub Actions validates pushes to main. Only a manual workflow run on main can deploy after validation passes.
 - API rate limiting is not implemented.
 - In-memory caches are local to the single application process.
 - Alert evaluation depends on active WebSocket sessions.

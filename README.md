@@ -412,7 +412,7 @@ Production summary:
 - PostgreSQL 18 runs as a private Compose service with a persistent named volume.
 - Alembic manages the production schema.
 - Alpaca, Brevo and Google OAuth remain external integrations.
-- Successful pushes to `main` are deployed through GitHub Actions; `scripts/deploy_ovh.sh` remains the shared manual/automatic deployment entry point.
+- Pushes to `main` run CI. See [DEPLOYMENT.md](DEPLOYMENT.md) for the command to deploy to OVH on demand.
 - The former Render services are not in the production request path.
 - The former Neon database is retained only temporarily as migration rollback.
 
