@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
+from contextlib import nullcontext
 from html import escape
 from typing import Optional
 from urllib.parse import urlparse
@@ -17,16 +18,24 @@ import httpx
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+_brevo_client: Optional[httpx.Client] = None
+
+
+def start_brevo_client() -> None:
+    global _brevo_client
+    if _brevo_client is None and _brevo_is_configured():
+        _brevo_client = httpx.Client(timeout=settings.brevo_timeout_seconds)
+
+
+def close_brevo_client() -> None:
+    global _brevo_client
+    client, _brevo_client = _brevo_client, None
+    if client is not None:
+        client.close()
 
 
 def _brevo_is_configured() -> bool:
     return bool(settings.brevo_api_key and settings.email_from_address)
-
-
-def _masked_api_key_suffix(value: str) -> str:
-    if not value:
-        return "missing"
-    return value[-6:]
 
 
 def _compact_url(value: str) -> str:
@@ -59,9 +68,9 @@ def _send_transactional_email(
 ) -> bool:
     if not _brevo_is_configured():
         if debug_action_url:
-            logger.info("Email action link for %s: %s", to_email, _redact_action_url(debug_action_url))
+            logger.info("Email action link: %s", _redact_action_url(debug_action_url))
         else:
-            logger.debug("BREVO_API_KEY is missing — skipping transactional email to %s", to_email)
+            logger.debug("BREVO_API_KEY is missing — skipping transactional email")
         return False
 
     payload = {
@@ -75,14 +84,13 @@ def _send_transactional_email(
     }
 
     try:
-        logger.warning(
-            "Attempting Brevo API email send to %s from %s via %s (api key suffix: %s)",
-            to_email,
-            settings.email_from_address,
-            settings.brevo_transactional_email_url,
-            _masked_api_key_suffix(settings.brevo_api_key),
+        # Standalone callers outside the API lifecycle own their client.
+        shared = _brevo_client
+        client_context = (
+            nullcontext(shared) if shared is not None
+            else httpx.Client(timeout=settings.brevo_timeout_seconds)
         )
-        with httpx.Client(timeout=settings.brevo_timeout_seconds) as client:
+        with client_context as client:
             response = client.post(
                 settings.brevo_transactional_email_url,
                 headers={
@@ -93,27 +101,23 @@ def _send_transactional_email(
                 json=payload,
             )
         response.raise_for_status()
-        response_payload = response.json() if response.content else {}
-        logger.warning(
-            "Transactional email sent to %s via Brevo API (%s)",
-            to_email,
-            response_payload.get("messageId", "no message id"),
-        )
+        if response.content and not isinstance(response.json(), dict):
+            logger.error("Unexpected Brevo response format")
+            return False
+        logger.info("Brevo accepted transactional email")
         return True
     except httpx.HTTPStatusError as exc:
         logger.error(
-            "Brevo API rejected transactional email to %s with status %s: %s",
-            to_email,
+            "Brevo API rejected transactional email with status %s",
             exc.response.status_code,
-            exc.response.text,
         )
         if debug_action_url:
-            logger.warning("Email action link for %s: %s", to_email, _redact_action_url(debug_action_url))
+            logger.warning("Email action link: %s", _redact_action_url(debug_action_url))
         return False
     except Exception:
-        logger.exception("Failed to send transactional email to %s via Brevo API", to_email)
+        logger.error("Brevo email delivery failed")
         if debug_action_url:
-            logger.warning("Email action link for %s: %s", to_email, _redact_action_url(debug_action_url))
+            logger.warning("Email action link: %s", _redact_action_url(debug_action_url))
         return False
 
 

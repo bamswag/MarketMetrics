@@ -13,6 +13,7 @@ from app.api.routes.auth import router as auth_router
 from app.core.config import settings
 from app.core.database import database_runtime_summary
 from app.integrations.alpaca import market_data as alpaca_market_data
+from app.services import email
 
 logging.basicConfig(
     level=getattr(logging, settings.app_log_level, logging.INFO),
@@ -124,6 +125,10 @@ def log_runtime_environment() -> None:
 @app.on_event("startup")
 async def start_alpaca_http_client() -> None:
     await alpaca_market_data.start_alpaca_http_client()
+
+
+app.add_event_handler("startup", email.start_brevo_client)
+app.add_event_handler("shutdown", email.close_brevo_client)
 
 
 @app.on_event("shutdown")

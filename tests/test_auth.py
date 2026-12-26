@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 from unittest.mock import ANY, AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -21,6 +22,7 @@ from app.main import app
 from app.orm_models.user import UserDB
 from app.orm_models.google_oauth_state import GoogleOAuthStateDB
 from app.services.auth import GoogleAuthError, consume_google_oauth_state
+from app.services import email as email_service
 from app.services import market_overview as market_overview_service
 from app.services import price_history as price_history_service
 from app.services import quotes as quotes_service
@@ -140,6 +142,41 @@ def _generate_synthetic_rows(start_day: date, count: int, start_price: float, sl
             index += 1
         current_day += timedelta(days=1)
     return rows
+
+
+class EmailClientTests(unittest.TestCase):
+    @patch.dict(os.environ, {"BREVO_API_KEY": "fixture", "BREVO_TIMEOUT_SECONDS": "3"})
+    def test_shared_client_handles_failures_and_closes_once(self):
+        address = "fixture@example.com"
+        link = "https://example.com/reset-password/private-token"
+        with patch("app.services.email.httpx.Client") as factory:
+            client = factory.return_value
+            client.post.side_effect = [
+                httpx.ReadTimeout("private-token"),
+                httpx.Response(503, text=address, request=httpx.Request("POST", "https://example.com")),
+                httpx.Response(
+                    201,
+                    json={"messageId": address},
+                    request=httpx.Request("POST", "https://example.com"),
+                ),
+                httpx.Response(201, content=b"", request=httpx.Request("POST", "https://example.com")),
+            ]
+            email_service.start_brevo_client()
+            try:
+                with self.assertLogs(email_service.logger) as logs:
+                    self.assertFalse(email_service.send_signup_verification_email(address, "Test", link))
+                    self.assertFalse(email_service.send_password_reset_email(address, "Test", link))
+                    self.assertTrue(email_service.send_email_change_verification_email(address, "Test", link))
+                    self.assertTrue(email_service.send_alert_email(address, "AAPL", "above", 10, 12))
+                self.assertNotIn(address, str(logs.output))
+                self.assertNotIn("private-token", str(logs.output))
+                factory.assert_called_once_with(timeout=3)
+                self.assertEqual(client.post.call_count, 4)
+                client.close.assert_not_called()
+            finally:
+                email_service.close_brevo_client()
+            email_service.close_brevo_client()
+            client.close.assert_called_once()
 
 
 class AuthTests(BaseAPITestCase):
