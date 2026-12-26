@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import gc
 import time
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Union
@@ -62,7 +61,6 @@ _featured_mover_cache_locks: Dict[
 
 def _prune_movers_cache(now: Optional[float] = None) -> None:
     current_time = now or time.time()
-    evicted = 0
 
     stale_limits = [
         limit
@@ -72,22 +70,16 @@ def _prune_movers_cache(now: Optional[float] = None) -> None:
     for limit in stale_limits:
         _movers_cache.pop(limit, None)
         _movers_cache_locks.pop(limit, None)
-        evicted += 1
 
     if len(_movers_cache) > MOVERS_CACHE_MAX_SIZE:
         sorted_limits = sorted(_movers_cache, key=lambda limit: _movers_cache[limit][0])
         for limit in sorted_limits[: len(_movers_cache) - MOVERS_CACHE_MAX_SIZE]:
             _movers_cache.pop(limit, None)
             _movers_cache_locks.pop(limit, None)
-            evicted += 1
-
-    if evicted:
-        gc.collect()
 
 
 def _prune_featured_mover_cache(now: Optional[float] = None) -> None:
     current_time = now or time.time()
-    evicted = 0
 
     stale_keys = [
         key
@@ -98,17 +90,12 @@ def _prune_featured_mover_cache(now: Optional[float] = None) -> None:
     for key in stale_keys:
         _featured_mover_cache.pop(key, None)
         _featured_mover_cache_locks.pop(key, None)
-        evicted += 1
 
     if len(_featured_mover_cache) > FEATURED_MOVER_CACHE_MAX_SIZE:
         sorted_keys = sorted(_featured_mover_cache, key=lambda key: _featured_mover_cache[key][0])
         for key in sorted_keys[: len(_featured_mover_cache) - FEATURED_MOVER_CACHE_MAX_SIZE]:
             _featured_mover_cache.pop(key, None)
             _featured_mover_cache_locks.pop(key, None)
-            evicted += 1
-
-    if evicted:
-        gc.collect()
 
 
 def _to_float(value: Any) -> Optional[float]:
