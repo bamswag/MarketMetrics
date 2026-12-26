@@ -518,8 +518,10 @@ def is_chartable_instrument(item: Optional[Dict[str, Any]]) -> bool:
     return is_active and is_tradable
 
 
-def _levenshtein(a: str, b: str) -> int:
-    """Iterative Levenshtein distance — O(m*n), no recursion."""
+def _levenshtein(a: str, b: str, *, max_distance: int) -> int:
+    """Return the exact distance within the cutoff, otherwise max_distance + 1."""
+    if abs(len(a) - len(b)) > max_distance:
+        return max_distance + 1
     if a == b:
         return 0
     if len(a) < len(b):
@@ -531,8 +533,11 @@ def _levenshtein(a: str, b: str) -> int:
         curr = [prev[0] + 1]
         for j, cb in enumerate(b):
             curr.append(min(prev[j + 1] + 1, curr[j] + 1, prev[j] + (ca != cb)))
+        # Every path to the final cell must cross this row.
+        if min(curr) > max_distance:
+            return max_distance + 1
         prev = curr
-    return prev[-1]
+    return min(prev[-1], max_distance + 1)
 
 
 def _fuzzy_symbol_threshold(query_len: int) -> int:
@@ -589,7 +594,7 @@ def _match_score(item: Dict[str, Any], query: str) -> float:
 
     if sym_threshold > 0:
         # Fuzzy symbol match — score by closeness so distance-1 always outranks distance-2
-        sym_dist = _levenshtein(normalized_query, symbol_root)
+        sym_dist = _levenshtein(normalized_query, symbol_root, max_distance=sym_threshold)
         if sym_dist == 1:
             return 0.62
         if sym_dist == 2 and sym_threshold >= 2:
@@ -598,15 +603,15 @@ def _match_score(item: Dict[str, Any], query: str) -> float:
     if name_threshold > 0:
         # Fuzzy name-word match — split on non-word chars so "Netflix," → "Netflix"
         # Min word length 4 avoids noise from short tokens like "Inc" or "the"
-        best_name_dist: Optional[int] = None
+        matched_at_two = False
         for word in re.split(r'\W+', name):
             if len(word) >= 4:
-                d = _levenshtein(normalized_query, word)
-                if d <= name_threshold:
-                    best_name_dist = d if best_name_dist is None else min(best_name_dist, d)
-        if best_name_dist == 1:
-            return 0.52
-        if best_name_dist is not None:
+                d = _levenshtein(normalized_query, word, max_distance=name_threshold)
+                if d == 1:
+                    return 0.52
+                if d == 2 and name_threshold == 2:
+                    matched_at_two = True
+        if matched_at_two:
             return 0.47
 
     return 0.0

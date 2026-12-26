@@ -90,6 +90,44 @@ class SearchRouteTests(BaseAPITestCase):
 
 
 class SearchServiceTests(unittest.TestCase):
+    def test_bounded_distance_matches_full_distance(self):
+        from itertools import product
+
+        words = ["".join(chars) for size in range(6) for chars in product("ab", repeat=size)]
+        for left, right in product(words, repeat=2):
+            distance = search_service._levenshtein(left, right, max_distance=5)
+            for cutoff in (1, 2):
+                self.assertEqual(
+                    search_service._levenshtein(left, right, max_distance=cutoff),
+                    min(distance, cutoff + 1),
+                )
+
+    def test_fuzzy_scores_and_order(self):
+        catalog = [
+            {"symbol": "ABC", "name": "Apple Inc."},
+            {"symbol": "XYZ", "name": "Apple ETF"},
+            {"symbol": "BTC/USD", "name": "Bitcoin", "asset_class": "crypto"},
+            {"symbol": "ZZZ", "name": "Microsift, Microsoft"},
+            {"symbol": "OFF", "name": "Apple", "status": "inactive"},
+            {"symbol": "BAN", "name": "Apple", "tradable": False},
+        ]
+        cases = {
+            "  APPLe ": [("XYZ", 0.86), ("ABC", 0.86)],
+            "applle": [("XYZ", 0.52), ("ABC", 0.52)],
+            "BTC": [("BTC/USD", 1.0)],
+            "btcusd": [("BTC/USD", 0.68)],
+            "bitcon": [("BTC/USD", 0.52)],
+            "microsfot": [("ZZZ", 0.47)],
+            "microsft": [("ZZZ", 0.52)],
+            "a": [("ABC", 0.96), ("XYZ", 0.86)],
+            "unmatched long query": [],
+        }
+        with patch.object(search_service, "load_symbol_catalog", return_value=catalog):
+            for query, expected in cases.items():
+                with self.subTest(query=query):
+                    results = search_service.search_symbol_catalog(query)
+                    self.assertEqual([(r["symbol"], r["matchScore"]) for r in results], expected)
+
     def test_crypto_alias_lookup_resolves_to_catalog_symbol(self):
         metadata = get_symbol_metadata("BTCUSD")
 
