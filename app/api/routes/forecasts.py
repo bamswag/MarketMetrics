@@ -4,6 +4,7 @@ from anyio import CapacityLimiter, WouldBlock
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.auth_dependencies import get_optional_current_user
+from app.forecasting.worker import ForecastWorkerUnavailable
 from app.integrations.alpaca.client import AlpacaMarketDataError
 from app.schemas.forecasts import PredictionRequest, PredictionResponse
 
@@ -30,6 +31,8 @@ async def forecast_prices(
 
     try:
         return await predict_forecast(payload)
+    except ForecastWorkerUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except AlpacaMarketDataError as exc:
         detail = str(exc)
         status_code = 400 if "No historical bar data" in detail else 502

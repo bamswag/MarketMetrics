@@ -7,11 +7,8 @@ import os
 import warnings
 from collections import OrderedDict
 from datetime import date, datetime, timedelta
-from functools import partial
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
-
-from anyio import to_thread
 
 from app.core.config import settings
 from app.forecasting.feature_engineering import (
@@ -20,6 +17,7 @@ from app.forecasting.feature_engineering import (
     build_benchmark_feature_snapshot,
     build_training_dataset,
 )
+from app.forecasting.worker import run_forecast_job
 from app.integrations.alpaca.market_data import (
     AlpacaMarketDataError,
     fetch_daily_bar_rows,
@@ -1071,7 +1069,7 @@ async def train_random_forest_forecaster(
 
 
 _LOADED_MODEL_CACHE_MAX_SIZE = 1
-_loaded_model_cache: "OrderedDict[str, Tuple[int, Any, Any, Any, Any]]" = OrderedDict()
+_loaded_model_cache: "OrderedDict[Path, Tuple[int, Any, Any, Any, Any]]" = OrderedDict()
 
 
 def _prune_loaded_model_cache() -> None:
@@ -1079,22 +1077,24 @@ def _prune_loaded_model_cache() -> None:
         _loaded_model_cache.popitem(last=False)
 
 
-def _resolve_model_version(model_version: Optional[str]) -> str:
+def _resolve_model_version(model_version: Optional[str], model_dir: Optional[Path] = None) -> str:
     if model_version:
         return model_version
-    latest_pointer = _latest_model_pointer()
+    latest_pointer = _latest_model_pointer() if model_dir is None else model_dir / "latest.json"
     if not latest_pointer.exists():
         raise PredictionModelError("No trained forecasting model is available.")
     return json.loads(latest_pointer.read_text()).get("modelVersion")
 
 
 def load_trained_model(model_version: Optional[str] = None):
+    version = _resolve_model_version(model_version)
+    return _load_model_from_dir(_version_dir(version))
+
+
+def _load_model_from_dir(version_dir: Path):
     libs = _require_ml_dependencies()
     joblib = libs["joblib"]
 
-    version = _resolve_model_version(model_version)
-
-    version_dir = _version_dir(version)
     model_path = version_dir / "model.joblib"
     metadata_path = version_dir / "metadata.json"
     importance_path = version_dir / "feature_importances.json"
@@ -1104,9 +1104,9 @@ def load_trained_model(model_version: Optional[str] = None):
         raise PredictionModelError("Requested forecasting model artifacts are missing.")
 
     current_mtime_ns = model_path.stat().st_mtime_ns
-    cached = _loaded_model_cache.get(version)
+    cached = _loaded_model_cache.get(version_dir)
     if cached and cached[0] == current_mtime_ns:
-        _loaded_model_cache.move_to_end(version)
+        _loaded_model_cache.move_to_end(version_dir)
         _, bundle, metadata, importances, calibration = cached
         return bundle, metadata, importances, calibration
 
@@ -1124,14 +1124,14 @@ def load_trained_model(model_version: Optional[str] = None):
     feature_importances = json.loads(importance_path.read_text()) if importance_path.exists() else []
     interval_calibration = json.loads(interval_calibration_path.read_text()) if interval_calibration_path.exists() else {}
 
-    _loaded_model_cache[version] = (
+    _loaded_model_cache[version_dir] = (
         current_mtime_ns,
         model_bundle,
         metadata,
         feature_importances,
         interval_calibration,
     )
-    _loaded_model_cache.move_to_end(version)
+    _loaded_model_cache.move_to_end(version_dir)
     _prune_loaded_model_cache()
     return model_bundle, metadata, feature_importances, interval_calibration
 
@@ -1176,7 +1176,7 @@ def _coerce_feature_frame(feature_columns: List[str], row: Dict[str, float]):
 
 
 def _generate_recursive_forecast(
-    request: PredictionRequest,
+    horizon_days: int,
     *,
     model_bundle,
     metadata: dict,
@@ -1229,26 +1229,59 @@ def _generate_recursive_forecast(
 
     forecast_method_used = "recursive_1d"
     model_type = metadata.get("modelType")
-    if request.horizonDays == 1 and "1" in direct_models:
+    if horizon_days == 1 and "1" in direct_models:
         direct_return = float(direct_models["1"].predict(base_feature_row)[0])
         recursive_closes = [last_actual_close * (1 + direct_return)]
         forecast_method_used = "direct_1d"
         model_type = metadata.get("directHorizonModelTypes", {}).get("1", model_type)
-    elif request.horizonDays in DIRECT_HORIZONS and str(request.horizonDays) in direct_models:
-        direct_return = float(direct_models[str(request.horizonDays)].predict(base_feature_row)[0])
+    elif horizon_days in DIRECT_HORIZONS and str(horizon_days) in direct_models:
+        direct_return = float(direct_models[str(horizon_days)].predict(base_feature_row)[0])
         anchored_terminal_close = last_actual_close * (1 + direct_return)
         recursive_closes = _apply_recursive_anchor(last_actual_close, recursive_closes, anchored_terminal_close)
-        forecast_method_used = f"direct_{request.horizonDays}d_anchored"
-        model_type = metadata.get("directHorizonModelTypes", {}).get(str(request.horizonDays), model_type)
+        forecast_method_used = f"direct_{horizon_days}d_anchored"
+        model_type = metadata.get("directHorizonModelTypes", {}).get(str(horizon_days), model_type)
 
     return recursive_closes, last_actual_close, forecast_method_used, model_type, available_direct_horizons
 
 
+def _prepare_forecast_model(model_dir: Path, model_version: Optional[str]):
+    # Resolve latest once, before market I/O. Keep the model in the worker.
+    version_dir = model_dir / _resolve_model_version(model_version, model_dir)
+    _load_model_from_dir(version_dir)
+    return version_dir, _loaded_model_cache[version_dir][0]
+
+
+def _infer_forecast(model_key, horizon_days, symbol, symbol_rows, benchmark_rows, forecast_dates):
+    version_dir, mtime = model_key
+    cached = _loaded_model_cache.get(version_dir)
+    if cached is None or cached[0] != mtime:
+        raise PredictionModelError("Requested forecasting model artifacts are missing.")
+    _, bundle, metadata, importances, calibration = cached
+    result = _generate_recursive_forecast(
+        horizon_days,
+        model_bundle=bundle,
+        metadata=metadata,
+        symbol=symbol,
+        symbol_rows=symbol_rows,
+        benchmark_rows=benchmark_rows,
+        forecast_dates=forecast_dates,
+    )
+    # Training data, feature columns and artifact paths stay in the worker.
+    fields = (
+        "metrics",
+        "modelVersion",
+        "trainedThroughDate",
+        "supportedDirectHorizons",
+        "predictionIntervalLevel",
+        "intervalSource",
+    )
+    response_metadata = {key: metadata[key] for key in fields if key in metadata}
+    return result, response_metadata, importances[:10], calibration
+
+
 async def predict_forecast(request: PredictionRequest) -> PredictionResponse:
-    model_bundle, metadata, feature_importances, interval_calibration = await to_thread.run_sync(
-        load_trained_model,
-        request.modelVersion,
-        abandon_on_cancel=False,
+    model_key = await run_forecast_job(
+        _prepare_forecast_model, settings.prediction_model_dir, request.modelVersion
     )
     asset_class = get_symbol_asset_class(request.symbol)
     symbol = normalize_catalog_symbol(request.symbol, asset_class)
@@ -1271,25 +1304,16 @@ async def predict_forecast(request: PredictionRequest) -> PredictionResponse:
         raise PredictionModelError(str(exc))
 
     forecast_dates = await _forecast_dates(symbol_rows[-1]["date"], request.horizonDays)
+    result, metadata, feature_importances, interval_calibration = await run_forecast_job(
+        _infer_forecast, model_key, request.horizonDays, symbol, symbol_rows, benchmark_rows, forecast_dates
+    )
     (
         recursive_closes,
         last_actual_close,
         forecast_method_used,
         model_type,
         available_direct_horizons,
-    ) = await to_thread.run_sync(
-        partial(
-            _generate_recursive_forecast,
-            request,
-            model_bundle=model_bundle,
-            metadata=metadata,
-            symbol=symbol,
-            symbol_rows=symbol_rows,
-            benchmark_rows=benchmark_rows,
-            forecast_dates=forecast_dates,
-        ),
-        abandon_on_cancel=False,
-    )
+    ) = result
 
     forecast_series: List[ForecastSeriesPoint] = []
     previous_close = last_actual_close
@@ -1358,7 +1382,7 @@ async def predict_forecast(request: PredictionRequest) -> PredictionResponse:
         metrics=PredictionMetrics(**metrics_payload),
         featureImportances=[
             FeatureImportancePoint(**item)
-            for item in feature_importances[:10]
+            for item in feature_importances
         ],
         modelVersion=metadata["modelVersion"],
         trainedThroughDate=datetime.strptime(

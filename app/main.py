@@ -12,6 +12,7 @@ from app.api.routes.admin import router as admin_router
 from app.api.routes.auth import router as auth_router
 from app.core.config import settings
 from app.core.database import database_runtime_summary
+from app.forecasting.worker import shutdown_forecast_worker
 from app.integrations.alpaca import market_data as alpaca_market_data
 from app.services import email
 
@@ -129,6 +130,7 @@ async def start_alpaca_http_client() -> None:
 
 app.add_event_handler("startup", email.start_brevo_client)
 app.add_event_handler("shutdown", email.close_brevo_client)
+app.add_event_handler("shutdown", shutdown_forecast_worker)
 
 
 @app.on_event("shutdown")

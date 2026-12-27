@@ -16,6 +16,52 @@ except ModuleNotFoundError:
     from tests.test_auth import BaseAPITestCase, ML_DEPENDENCIES_AVAILABLE, _generate_synthetic_rows
 
 
+class _SlowForecastModel:
+    def __getstate__(self):
+        return {"prediction": 0.001}
+
+    def __setstate__(self, state):
+        time.sleep(0.1)
+        self.prediction = state["prediction"]
+
+    def predict(self, _frame):
+        return [self.prediction]
+
+
+def _exit_worker(parent_pid):
+    if os.getpid() != parent_pid:
+        os._exit(1)
+
+
+class WorkerLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from app.forecasting import worker
+
+        self.worker = worker
+        self.addAsyncCleanup(worker.shutdown_forecast_worker)
+
+    async def test_worker_reuses_process_and_recovers_after_exit(self):
+        run = self.worker.run_forecast_job
+        pid = await run(os.getpid)
+        self.assertNotEqual(pid, os.getpid())
+        self.assertEqual(await run(os.getpid), pid)
+        with self.assertRaises(self.worker.ForecastWorkerUnavailable):
+            await run(_exit_worker, os.getpid())
+        self.assertNotEqual(await run(os.getpid), pid)
+
+    async def test_cancelled_job_keeps_capacity_until_completion(self):
+        run = self.worker.run_forecast_job
+        pid = await run(os.getpid)
+        task = asyncio.create_task(run(time.sleep, 0.1))
+        await asyncio.sleep(0)
+        task.cancel()
+        with self.assertRaises(self.worker.ForecastWorkerUnavailable):
+            await run(os.getpid)
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(await run(os.getpid), pid)
+
+
 class ForecastModelCacheTests(unittest.TestCase):
     def setUp(self):
         from app.forecasting import training
@@ -51,7 +97,7 @@ class ForecastModelCacheTests(unittest.TestCase):
                 training.load_trained_model("v2")
                 training.load_trained_model("v3")
 
-        self.assertEqual(list(training._loaded_model_cache.keys()), ["v3"])
+        self.assertEqual(list(training._loaded_model_cache.keys()), [root / "v3"])
 
 
 @unittest.skipUnless(ML_DEPENDENCIES_AVAILABLE, "ML dependencies are not installed")
@@ -103,6 +149,8 @@ class RecursiveForecastFeatureTests(unittest.TestCase):
             state.append(next_row)
 
     def test_model_loading_and_forecast_cpu_do_not_block_the_event_loop(self):
+        import joblib
+
         from app.forecasting import training
         from app.forecasting.feature_engineering import (
             build_benchmark_feature_snapshot,
@@ -118,10 +166,6 @@ class RecursiveForecastFeatureTests(unittest.TestCase):
             }
         )
 
-        class Model:
-            def predict(self, _frame):
-                return [0.001]
-
         metadata = {
             "featureColumns": feature_columns,
             "symbolFeatureSymbols": [],
@@ -135,11 +179,6 @@ class RecursiveForecastFeatureTests(unittest.TestCase):
             "trainedThroughDate": "2025-12-31",
             "supportedDirectHorizons": [1],
         }
-        model_bundle = {"directModels": {"1": Model()}, "primaryModel": Model()}
-
-        def slow_model_load(_version):
-            time.sleep(0.1)
-            return model_bundle, metadata, [], {}
 
         async def scenario():
             ticks = []
@@ -151,7 +190,7 @@ class RecursiveForecastFeatureTests(unittest.TestCase):
                     await asyncio.sleep(0.005)
 
             forecast_days = [date(2024, 1, 2) + timedelta(days=day) for day in range(130)]
-            with patch.object(training, "load_trained_model", side_effect=slow_model_load), patch.object(
+            with patch.object(
                 training,
                 "fetch_daily_bar_rows",
                 new=AsyncMock(return_value=rows),
@@ -163,7 +202,9 @@ class RecursiveForecastFeatureTests(unittest.TestCase):
                 heartbeat_task = asyncio.create_task(heartbeat())
                 await asyncio.sleep(0.02)
                 await training.predict_forecast(
-                    PredictionRequest(symbol="AAPL", horizonDays=90, historyWindowDays=365)
+                    PredictionRequest(
+                        symbol="AAPL", horizonDays=90, historyWindowDays=365, modelVersion="event-loop-test"
+                    )
                 )
                 await asyncio.sleep(0.02)
                 running = False
@@ -171,7 +212,12 @@ class RecursiveForecastFeatureTests(unittest.TestCase):
 
             return max((later - earlier for earlier, later in zip(ticks, ticks[1:])), default=0.0)
 
-        max_gap = asyncio.run(scenario())
+        with tempfile.TemporaryDirectory() as temp_dir, patch.dict(os.environ, {"PREDICTION_MODEL_DIR": temp_dir}):
+            model_dir = Path(temp_dir) / "event-loop-test"
+            model_dir.mkdir()
+            joblib.dump(_SlowForecastModel(), model_dir / "model.joblib")
+            (model_dir / "metadata.json").write_text(json.dumps(metadata))
+            max_gap = asyncio.run(scenario())
         self.assertLess(max_gap, 0.1)
 
     def test_flat_recursive_window_keeps_existing_value_error_contract(self):
