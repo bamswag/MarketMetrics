@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 
 import type { Mover, MoversByCategory } from '../lib/api'
 import { MoverSparklineCard } from './MoverSparklineCard'
@@ -84,7 +84,7 @@ export function DailyMoverCard({
       <div
         className="mover-category-columns"
         data-scroll-stagger
-        style={{ gridTemplateColumns: `repeat(${activeCategories.length}, minmax(0, 1fr))` }}
+        style={{ '--mover-columns': activeCategories.length } as CSSProperties}
       >
         {activeCategories.map(({ key, label }) => {
           const items = itemsByCategory[key]

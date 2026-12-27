@@ -25,6 +25,8 @@
 
 .tracked-symbols-page-title {
   max-width: 11ch;
+  line-height: 1.2;
+  margin-top: 6px;
 }
 
 .tracked-symbols-page-copy {
@@ -126,7 +128,7 @@
 .tracked-symbols-side-grid .tracked-symbol-card-brand {
   gap: 10px;
   align-items: flex-start;
-  flex: 1;
+  flex: 1 1 10rem;
   min-width: 0;
 }
 

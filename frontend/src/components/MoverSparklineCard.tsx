@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 
 import { useMarketPreferences } from '../app/MarketPreferencesContext'
 import type { Mover } from '../lib/api'
-import { formatPriceChangeWithPreferences } from '../lib/marketDisplay'
+import { formatCurrencyWithPreferences, formatPriceChangeWithPreferences } from '../lib/marketDisplay'
 import { MoverLogo } from './MoverLogo'
 
 type MoverSparklineCardProps = {
@@ -32,7 +32,12 @@ export function MoverSparklineCard({ item, tone }: MoverSparklineCardProps) {
           </div>
         </div>
 
-        <span className={pillClassName}>{changeDisplay}</span>
+        <div className="mover-card-quote">
+          {item.price != null ? (
+            <strong className="mover-card-price">{formatCurrencyWithPreferences(item.price, preferences)}</strong>
+          ) : null}
+          <span className={pillClassName}>{changeDisplay}</span>
+        </div>
       </div>
     </Link>
   )

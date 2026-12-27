@@ -912,7 +912,7 @@
 
 .mover-category-columns {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--mover-columns, 3), minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -1169,10 +1169,23 @@
 .mover-card-brand {
   justify-content: flex-start;
   min-width: 0;
+  flex: 1 1 9.5rem;
+}
+
+.mover-card-head {
+  flex-wrap: wrap;
+}
+
+.mover-card-quote {
+  max-width: 100%;
+  margin-left: auto;
+  overflow-wrap: anywhere;
 }
 
 .mover-card-copy {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 2px;
   min-width: 0;
 }
@@ -1183,13 +1196,14 @@
   line-height: 1.1;
 }
 
+.mover-card-price {
+  display: none;
+}
+
 .mover-card-name {
   color: var(--muted);
   font-size: 0.76rem;
   line-height: 1.3;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Make the change pill the dominant element inside a mover card */
@@ -1199,6 +1213,8 @@
   font-weight: 800;
   padding: 6px 10px;
   flex-shrink: 0;
+  white-space: normal;
+  text-align: right;
 }
 
 .mover-logo {
@@ -1339,6 +1355,8 @@
 
 .tracked-symbol-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 14px;
   border-radius: 22px;
   padding: 18px 20px;
@@ -1346,6 +1364,7 @@
 
 .tracked-symbol-card-link {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   color: inherit;
   text-decoration: none;
@@ -1367,10 +1386,22 @@
 .tracked-symbol-card-brand {
   justify-content: flex-start;
   min-width: 0;
+  flex: 1 1 10rem;
+}
+
+.tracked-symbol-card-head,
+.tracked-symbol-card-actions {
+  flex-wrap: wrap;
+}
+
+.tracked-symbol-card-head :is(.positive-pill, .negative-pill, .neutral-pill) {
+  white-space: normal;
+  margin-left: auto;
 }
 
 .tracked-symbol-card-copy {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   min-width: 0;
 }
@@ -1408,6 +1439,8 @@
 .list-row-meta,
 .alert-row-meta {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 4px;
   min-width: 0;
 }
@@ -2140,10 +2173,6 @@
 
   .top-bar-actions {
     justify-content: flex-start;
-  }
-
-  .mover-category-columns {
-    grid-template-columns: 1fr;
   }
 }
 

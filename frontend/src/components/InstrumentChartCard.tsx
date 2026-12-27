@@ -363,6 +363,7 @@ export function InstrumentChartCard({
                 type="number"
                 tick={AXIS_TICK}
                 tickFormatter={(v: number) => formatXAxisTick(v, selectedRange)}
+                tickMargin={10}
                 tickLine={false}
                 ticks={xTicks}
               />

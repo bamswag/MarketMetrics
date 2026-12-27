@@ -323,7 +323,9 @@ export function FeaturedMoverCard({ onDirectionChange }: FeaturedMoverCardProps)
                     axisLine={false}
                     dataKey="timestamp"
                     domain={['dataMin', 'dataMax']}
-                    interval={0}
+                    interval={viewportWidth <= 1180 ? 'preserveStartEnd' : 0}
+                    minTickGap={12}
+                    tickMargin={10}
                     scale="time"
                     tick={{ fontSize: 11, fill: 'var(--chart-axis)' }}
                     tickFormatter={(value: number) => {

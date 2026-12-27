@@ -254,26 +254,26 @@ export function AdminUsersPage({ token }: AdminUsersPageProps) {
               <tbody>
                 {users.map((user) => (
                   <tr key={user.userID}>
-                    <td>{user.displayName}</td>
-                    <td>{user.email}</td>
-                    <td>{user.primaryAuthProvider}</td>
-                    <td>
+                    <td data-label="Name">{user.displayName}</td>
+                    <td data-label="Email">{user.email}</td>
+                    <td data-label="Provider">{user.primaryAuthProvider}</td>
+                    <td data-label="Role">
                       <span className={user.isAdmin ? 'admin-pill admin-pill--admin' : 'admin-pill admin-pill--user'}>
                         {user.isAdmin ? 'Admin' : 'User'}
                       </span>
                     </td>
-                    <td>
+                    <td data-label="Status">
                       <span className={user.isActive ? 'admin-pill admin-pill--active' : 'admin-pill admin-pill--inactive'}>
                         {user.isActive ? 'Active' : 'Deactivated'}
                       </span>
                     </td>
-                    <td>
+                    <td data-label="Verified">
                       <span className={user.emailVerifiedAt ? 'admin-pill admin-pill--verified' : 'admin-pill admin-pill--unverified'}>
                         {user.emailVerifiedAt ? 'Yes' : 'No'}
                       </span>
                     </td>
-                    <td>{formatDate(user.createdAt)}</td>
-                    <td>
+                    <td data-label="Joined">{formatDate(user.createdAt)}</td>
+                    <td data-label="Actions">
                       <div className="admin-row-actions">
                         <button
                           className="admin-action-btn admin-action-btn--neutral"

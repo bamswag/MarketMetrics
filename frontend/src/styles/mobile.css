@@ -12,7 +12,220 @@
   left: 240px;
 }
 
+@media (max-width: 1180px) {
+  #root .admin-table td {
+    overflow-wrap: anywhere;
+  }
+
+  .tracked-symbols-page .tracked-symbols-page-panel {
+    grid-column: auto;
+  }
+
+  .tracked-symbols-side-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  }
+
+  .mover-category-columns {
+    gap: 24px 14px;
+  }
+
+  .mover-card-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .mover-card {
+    padding: 14px;
+    border-radius: 16px;
+  }
+
+  .mover-card-head {
+    gap: 10px;
+  }
+
+  .mover-card-brand {
+    flex: 1 1 16rem;
+  }
+
+  .mover-card-symbol {
+    font-size: 1rem;
+    line-height: 1.25;
+  }
+
+  .mover-card-name {
+    font-size: .875rem;
+  }
+
+  .mover-card-quote {
+    display: flex;
+    flex: 1 1 15rem;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mover-card-price {
+    display: block;
+    font-size: 1rem;
+  }
+
+  .mover-card-quote :is(.positive-pill, .negative-pill) {
+    margin-left: auto;
+    max-width: 100%;
+  }
+
+  .mover-category-badge {
+    font-size: .8125rem;
+  }
+
+  .mover-category-count {
+    opacity: 1;
+  }
+
+  .daily-mover-card-tag {
+    white-space: normal;
+  }
+
+  .sim-card-top,
+  .sim-result-main,
+  .hero-gainer-footer {
+    flex-wrap: wrap;
+  }
+
+  #root .tracked-symbol-card-brand {
+    flex: 1 1 12rem;
+  }
+
+  .tracked-symbol-card-action,
+  .sim-card-date,
+  .sim-history-clear-btn,
+  .hero-gainer-name,
+  .hero-gainer-link,
+  .top-result-timeframe,
+  .search-result-card-price-block :is(.positive-pill, .negative-pill) {
+    white-space: normal;
+  }
+
+  .search-result-card-footer,
+  .search-result-card-price-block,
+  .hero-gainer-topline {
+    flex-wrap: wrap;
+  }
+
+  #root .search-result-card-price-block {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+
+  #root .search-result-card-action:not(.is-tracked) {
+    opacity: 1;
+    pointer-events: auto;
+    padding: 12px;
+  }
+
+  #root :is(.sim-card-name, .search-result-card-name, .top-result-name) {
+    font-size: .875rem;
+  }
+}
+
 @media (max-width: 980px) {
+  .mover-category-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tracked-symbols-page-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tracked-symbols-side-panel {
+    grid-column: auto;
+  }
+
+  .tracked-symbols-preview--panel .tracked-symbols-preview-list {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  }
+
+  .tracked-symbols-side-grid .tracked-symbol-card-action {
+    min-height: 44px;
+  }
+
+  #root :is(.instrument-price-block, .forecast-hero-text, .sim-history-hero-text,
+    .projection-summary-card, .panel-header-copy) {
+    gap: 12px;
+  }
+
+  .instrument-exchange {
+    margin-top: 8px;
+  }
+
+  #root :is(.projection-summary-value, .instrument-live-price, .metric-value, .forecast-figure-value) {
+    line-height: 1.25;
+  }
+
+  #root .projection-summary-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  }
+
+  #root .projection-summary-card {
+    padding: 18px;
+  }
+
+  #root .projection-summary-value {
+    font-size: 1.5rem;
+  }
+
+  #root :is(.projection-summary-label, .projection-summary-sub) {
+    font-size: .875rem;
+  }
+
+  #root .forecast-verdict-figures {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    row-gap: 8px;
+  }
+
+  .forecast-verdict-figures .forecast-figure-value {
+    overflow-wrap: anywhere;
+  }
+
+  .forecast-horizon-row,
+  .projection-legend {
+    flex-wrap: wrap;
+  }
+
+  .projection-legend-item {
+    white-space: normal;
+  }
+
+  #root .top-result-link {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #root .top-result-chart {
+    min-width: 0;
+  }
+
+  .top-result-change-copy,
+  .top-result-stats {
+    flex-wrap: wrap;
+  }
+
+  .admin-modal-actions,
+  .admin-row-actions {
+    flex-wrap: wrap;
+  }
+
+  .admin-detail-panel .admin-pill,
+  .admin-detail-panel .admin-action-btn,
+  .admin-modal .admin-action-btn,
+  .admin-log-action,
+  .admin-log-time,
+  .admin-table .admin-pill,
+  .admin-table .admin-action-btn {
+    white-space: normal;
+  }
+
   #root {
     padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
       max(24px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
@@ -103,6 +316,19 @@
   .global-search-dropdown {
     max-height: 55dvh;
     overflow-y: auto;
+  }
+
+  .search-suggestion {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .search-suggestion-symbol {
+    min-width: 0;
+  }
+
+  .search-suggestion-copy {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .sidenav-toggle,
@@ -199,8 +425,77 @@
     max-width: 100%;
   }
 
-  .admin-table-scroll {
-    overflow-x: auto;
+  #root .admin-table,
+  .admin-table tbody,
+  .admin-table tr {
+    display: block;
+    min-width: 0;
+  }
+
+  .admin-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .admin-table tr {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--panel-border);
+  }
+
+  .admin-table tr:last-child {
+    border-bottom: 0;
+  }
+
+  #root .admin-table td {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 12px;
+    padding: 8px 0;
+    border: 0;
+  }
+
+  .admin-table td::before {
+    content: attr(data-label);
+    font-size: .85rem;
+    font-weight: 700;
+    color: var(--muted);
+  }
+
+  #root .admin-table .admin-row-actions {
+    width: 100%;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .admin-row-actions .admin-action-btn {
+    flex: 1 1 7rem;
+    justify-content: center;
+    height: auto;
+    padding: 8px 12px;
+  }
+
+  #root .admin-log-action {
+    white-space: normal;
+  }
+
+  .alerts-panel .subsection-title {
+    line-height: 1.3;
+    margin-bottom: 6px;
+  }
+
+  .hero-gainer-info {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hero-gainer-name {
+    overflow: visible;
   }
 
   #root :is(button, a, input, select, textarea):focus-visible {
@@ -224,8 +519,61 @@
 
   #root h1 {
     font-size: clamp(2rem, 9vw, 2.65rem);
-    line-height: 1.04;
+    line-height: 1.15;
     max-width: none;
+  }
+
+  #root :is(.sim-history-hero, .tracked-symbols-side-panel, .forecast-verdict-card, .instrument-hero) {
+    padding: 18px;
+  }
+
+  .sim-card-top,
+  .sim-card-chips {
+    padding-inline: 16px;
+  }
+
+  .sim-card-result {
+    margin-inline: 12px;
+    padding: 14px;
+  }
+
+  .sim-chip,
+  .sim-card-identity {
+    min-width: 0;
+  }
+
+  .sim-chip {
+    flex-wrap: wrap;
+  }
+
+  .sim-chip-label,
+  .sim-result-range-label {
+    font-size: .8125rem;
+  }
+
+  #root :is(.projection-scenario-header, .projection-scenario-row) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    padding: 12px 0;
+    font-size: .875rem;
+  }
+
+  .projection-scenario-header > :first-child {
+    display: none;
+  }
+
+  .projection-scenario-key {
+    grid-column: 1 / -1;
+    font-size: .875rem;
+  }
+
+  #root .forecast-figure-label {
+    font-size: .8125rem;
+  }
+
+  .forecast-hero-row,
+  .instrument-identity {
+    gap: 12px;
   }
 
   .landing-copy,
@@ -423,13 +771,45 @@
 }
 
 @media (max-width: 480px) {
-  .top-bar:has(.user-menu) {
+  #root .forecast-verdict-figures {
+    grid-template-columns: minmax(0, 1fr);
+    justify-content: start;
+    gap: 10px;
+  }
+
+  #root .forecast-figure-arrow {
+    grid-column: auto;
+    grid-row: 3;
+    transform: rotate(90deg);
+    justify-self: start;
+  }
+
+  .forecast-verdict-figures > .forecast-figure-value {
+    grid-row: 2;
+  }
+
+  #root .forecast-figure-value {
+    font-size: 1.6rem;
+  }
+
+  .top-bar:has(.top-bar-actions > *) {
     grid-template-columns: 1fr;
   }
 
-  .top-bar:has(.user-menu) .top-bar-actions {
+  .top-bar:has(.top-bar-actions > *) .top-bar-actions {
     grid-row: 3;
     justify-content: space-between;
+    flex-wrap: wrap;
+  }
+
+  .top-shell--landing .top-bar:has(.top-bar-actions > *) .top-bar-actions {
+    display: none;
+  }
+
+  .user-menu-dropdown {
+    left: 0;
+    right: auto;
+    width: min(16rem, calc(100vw - 64px));
   }
 }
 

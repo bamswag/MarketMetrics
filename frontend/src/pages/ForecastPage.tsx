@@ -794,6 +794,7 @@ export function ForecastPage({ token }: ForecastPageProps) {
                   scale="time"
                   tick={AXIS_TICK}
                   tickFormatter={(value: number) => formatShortDate(new Date(value).toISOString())}
+                  tickMargin={10}
                   tickLine={false}
                   ticks={xTicks}
                   type="number"

@@ -92,6 +92,8 @@
 .movers-direction-summary-card {
   position: relative;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 6px;
   padding: 18px;

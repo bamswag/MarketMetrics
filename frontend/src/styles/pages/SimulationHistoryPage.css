@@ -173,10 +173,7 @@
   font-size: 0.78rem;
   color: var(--muted);
   margin-top: 1px;
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .sim-card-date {

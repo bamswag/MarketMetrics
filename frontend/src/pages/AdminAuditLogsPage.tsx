@@ -124,23 +124,23 @@ export function AdminAuditLogsPage({ token }: AdminAuditLogsPageProps) {
               <tbody>
                 {logs.map((entry) => (
                   <tr key={entry.id}>
-                    <td>
+                    <td data-label="Time">
                       <span className="admin-log-time">{formatDateTime(entry.createdAt)}</span>
                     </td>
-                    <td>
+                    <td data-label="Admin ID">
                       <span title={entry.adminUserID}>{truncateId(entry.adminUserID)}</span>
                     </td>
-                    <td>
+                    <td data-label="Action">
                       <span className="admin-log-action">{entry.action}</span>
                     </td>
-                    <td>
+                    <td data-label="Target User">
                       {entry.targetUserID ? (
                         <span title={entry.targetUserID}>{truncateId(entry.targetUserID)}</span>
                       ) : (
                         <span style={{ color: '#64748b' }}>—</span>
                       )}
                     </td>
-                    <td>{entry.details ?? '—'}</td>
+                    <td data-label="Details">{entry.details ?? '—'}</td>
                   </tr>
                 ))}
               </tbody>

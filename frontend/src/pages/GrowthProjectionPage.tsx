@@ -727,6 +727,7 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
                   scale="time"
                   tick={{ fill: 'var(--chart-axis)', fontSize: 11 }}
                   tickFormatter={(value: number) => String(new Date(value).getFullYear())}
+                  tickMargin={10}
                   tickLine={false}
                   ticks={xTicks}
                   type="number"
