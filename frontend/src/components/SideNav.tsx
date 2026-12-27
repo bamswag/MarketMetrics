@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 
 type SideNavProps = {
@@ -42,6 +42,34 @@ function symbolFromPath(pathname: string) {
 export function SideNav({ token }: SideNavProps) {
   const location = useLocation()
   const [isOpen, setIsOpen] = useState(false)
+  const toggle = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    if (!isOpen) return
+    const trigger = toggle.current
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    panel.current?.querySelector('a')?.focus()
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setIsOpen(false)
+      if (event.key !== 'Tab') return
+      const last = panel.current?.querySelector<HTMLAnchorElement>('a:last-child')
+      if (event.shiftKey && document.activeElement === trigger) {
+        event.preventDefault()
+        last?.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        trigger?.focus()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      document.body.style.overflow = previousOverflow
+      trigger?.focus()
+    }
+  }, [isOpen])
   const activeSymbol = symbolFromPath(location.pathname)
   const symbolLinks = token && activeSymbol
     ? [
@@ -60,12 +88,16 @@ export function SideNav({ token }: SideNavProps) {
   return (
     <>
       <button
+        ref={toggle}
+        aria-expanded={isOpen}
+        aria-controls="site-navigation"
         aria-label={isOpen ? 'Close navigation' : 'Open navigation'}
         className="sidenav-toggle"
         onClick={() => setIsOpen((prev) => !prev)}
         type="button"
       >
-        {isOpen ? '‹' : '›'}
+        <span className="sidenav-arrow" aria-hidden="true">{isOpen ? '‹' : '›'}</span>
+        <span className="sidenav-icon" aria-hidden="true">{isOpen ? '×' : '☰'}</span>
       </button>
 
       {isOpen && (
@@ -76,7 +108,8 @@ export function SideNav({ token }: SideNavProps) {
         />
       )}
 
-      <nav className={`sidenav-panel${isOpen ? ' sidenav-panel--open' : ''}`}>
+      <nav ref={panel} id="site-navigation" aria-label="Main" inert={!isOpen}
+        className={`sidenav-panel${isOpen ? ' sidenav-panel--open' : ''}`}>
         <p className="sidenav-header">Navigation</p>
         {links.map(({ to, label }) => (
           <NavLink

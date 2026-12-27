@@ -193,6 +193,16 @@ export function TopResultCard({
 
       <Link
         className="top-result-link"
+        onClick={(event) => {
+          // A chart tap selects a price point. The rest of the card still opens the instrument.
+          if (event.detail === 0 || !(event.target instanceof Element)) return
+          if (!event.target.closest('.top-result-chart')) return
+          const pointer = event.nativeEvent
+          const isTouch = pointer instanceof PointerEvent
+            ? pointer.pointerType === 'touch'
+            : window.matchMedia('(pointer: coarse)').matches
+          if (isTouch) event.preventDefault()
+        }}
         to={`/instrument/${encodeURIComponent(result.symbol)}`}
       >
         <div className="top-result-left">

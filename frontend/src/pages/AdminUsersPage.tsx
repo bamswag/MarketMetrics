@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   type AdminUserOut,
@@ -53,6 +53,21 @@ export function AdminUsersPage({ token }: AdminUsersPageProps) {
   const [editError, setEditError] = useState('')
   const [isSavingEdit, setIsSavingEdit] = useState(false)
   const successTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const confirmationRef = useRef<HTMLDialogElement>(null)
+
+  useLayoutEffect(() => {
+    const dialog = confirmationRef.current
+    if (!dialog) return
+    const trigger = document.activeElement
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    dialog.showModal()
+    return () => {
+      dialog.close()
+      document.body.style.overflow = previousOverflow
+      if (trigger instanceof HTMLElement) trigger.focus()
+    }
+  }, [confirmAction])
 
   const showSuccess = useCallback((msg: string) => {
     setActionSuccess(msg)
@@ -462,10 +477,28 @@ export function AdminUsersPage({ token }: AdminUsersPageProps) {
 
       {/* Confirmation modal */}
       {confirmAction ? (
-        <div className="admin-modal-overlay" role="dialog" aria-modal="true">
+        <dialog
+          ref={confirmationRef}
+          className="admin-modal-overlay"
+          aria-labelledby="admin-confirm-title"
+          aria-describedby="admin-confirm-description"
+          onCancel={(event) => {
+            event.preventDefault()
+            setConfirmAction(null)
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Tab') return
+            const [cancel, confirm] = event.currentTarget.querySelectorAll('button')
+            const boundary = event.shiftKey ? cancel : confirm
+            if (event.target !== boundary) return
+            event.preventDefault()
+            const next = event.shiftKey ? confirm : cancel
+            next.focus()
+          }}
+        >
           <div className="admin-modal" data-scroll-reveal="scale" data-scroll-tone={confirmAction.variant === 'danger' ? 'negative' : 'neutral'}>
-            <h2 className="admin-modal-title">{confirmAction.label}</h2>
-            <p className="admin-modal-body">{confirmAction.description}</p>
+            <h2 id="admin-confirm-title" className="admin-modal-title">{confirmAction.label}</h2>
+            <p id="admin-confirm-description" className="admin-modal-body">{confirmAction.description}</p>
             <div className="admin-modal-actions">
               <button
                 className="ghost-action"
@@ -488,7 +521,7 @@ export function AdminUsersPage({ token }: AdminUsersPageProps) {
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       ) : null}
 
       {/* Detail / edit panel */}

@@ -343,12 +343,26 @@
 .admin-modal-overlay {
   position: fixed;
   inset: 0;
-  display: flex;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: none;
+  color: inherit;
   align-items: center;
   justify-content: center;
   background: rgba(10, 20, 38, 0.55);
   z-index: 900;
   padding: 20px;
+}
+
+.admin-modal-overlay[open] {
+  display: flex;
+}
+
+.admin-modal-overlay::backdrop {
+  background: transparent;
 }
 
 .admin-modal {

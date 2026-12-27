@@ -55,7 +55,7 @@ type LandingPageProps = {
 
 export function LandingPage({ isLoadingMovers, movers, moversError }: LandingPageProps) {
   return (
-    <div className="landing-shell">
+    <main className="landing-shell">
       <section
         className="landing-hero page-section"
         data-scroll-reveal="illuminate"
@@ -115,6 +115,7 @@ export function LandingPage({ isLoadingMovers, movers, moversError }: LandingPag
         data-scroll-reveal="fade"
         data-scroll-tone="neutral"
       >
+        <h2 className="sr-only">Daily movers</h2>
         <DailyMoversSection
           betweenPanels={(
             <>
@@ -243,6 +244,6 @@ export function LandingPage({ isLoadingMovers, movers, moversError }: LandingPag
       >
         <p>MarketMetrics — a market simulator for exploring instruments, managing watchlists, and reading price action with clarity.</p>
       </footer>
-    </div>
+    </main>
   )
 }
