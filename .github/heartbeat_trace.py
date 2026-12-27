@@ -80,6 +80,11 @@ exec(source, scope)
 original = scope[target]
 
 def traced(self):
+    print("BEFORE", json.dumps(dict(order=sys.argv[1], counts=gc.get_count(),
+          collections=[s["collections"] for s in gc.get_stats()],
+          models=len(training._loaded_model_cache),
+          direct=sum(len(item[1].get("directModels", {}))
+                     for item in training._loaded_model_cache.values()))), flush=True)
     ticks.clear()
     events.clear()
     collections.clear()
@@ -93,7 +98,21 @@ def traced(self):
         original(self)
 
 setattr(Tests, target, traced)
-suite = unittest.defaultTestLoader.discover("tests") if sys.argv[1] == "full" else unittest.TestSuite(
-    Tests(target) for _ in range(int(sys.argv[2])))
+def flatten(suite):
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from flatten(test)
+        else:
+            yield test
+
+tests = list(flatten(unittest.defaultTestLoader.discover("tests")))
+positions = [i for i, test in enumerate(tests) if type(test) is Tests and test._testMethodName == target]
+assert len(positions) == 1
+print("POSITION", positions[0] + 1, "of", len(tests), flush=True)
+if sys.argv[1] == "first":
+    tests.insert(0, tests.pop(positions[0]))
+else:
+    assert sys.argv[1] == "usual"
+suite = unittest.TestSuite(tests)
 result = unittest.TextTestRunner().run(suite)
 sys.exit(not result.wasSuccessful())

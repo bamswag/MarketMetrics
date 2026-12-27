@@ -46,7 +46,7 @@ jobs:
       - name: Install backend dependencies
         run: python -m pip install -r requirements.txt
 
-      - name: Trace original suite and isolated repetitions
+      - name: Compare heartbeat first and usual order in separate processes
         env:
           APP_ENV: testing
           DATABASE_URL: sqlite:////tmp/marketmetrics-actions.db
@@ -58,7 +58,12 @@ jobs:
           python -c 'import platform, scipy; print(platform.platform(), scipy.__version__)'
           cat /proc/pressure/cpu /sys/fs/cgroup/cpu.stat || true
           status=0
-          python .github/heartbeat_trace.py full || status=1
-          python .github/heartbeat_trace.py isolated 12 || status=1
+          orders="first usual"
+          if (( ${{ matrix.sample }} % 2 == 0 )); then orders="usual first"; fi
+          for order in $orders; do
+            echo "ORDER $order"
+            export DATABASE_URL="sqlite:////tmp/marketmetrics-$order.db"
+            python .github/heartbeat_trace.py "$order" || status=1
+          done
           cat /proc/pressure/cpu /sys/fs/cgroup/cpu.stat || true
           exit "$status"
