@@ -1162,9 +1162,17 @@ async def _forecast_dates(last_date: date, horizon_days: int) -> List[date]:
 
 
 def _coerce_feature_frame(feature_columns: List[str], row: Dict[str, float]):
-    libs = _require_ml_dependencies()
-    pd = libs["pd"]
-    return pd.DataFrame([{column: row.get(column, 0.0) for column in feature_columns}])
+    import numpy as np
+    import pandas as pd
+
+    # Each recursive step has one numeric row. Avoid inferring each column's
+    # dtype separately and keep the trained model's feature names and order.
+    values = np.fromiter(
+        (row.get(column, 0.0) for column in feature_columns),
+        dtype=np.float64,
+        count=len(feature_columns),
+    )
+    return pd.DataFrame(values.reshape(1, -1), columns=feature_columns)
 
 
 def _generate_recursive_forecast(

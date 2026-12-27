@@ -56,6 +56,17 @@ class ForecastModelCacheTests(unittest.TestCase):
 
 @unittest.skipUnless(ML_DEPENDENCIES_AVAILABLE, "ML dependencies are not installed")
 class RecursiveForecastFeatureTests(unittest.TestCase):
+    def test_inference_frame_preserves_order_values_and_missing_defaults(self):
+        import pandas as pd
+        from app.forecasting import training
+
+        columns = ["spy_return_1d", "missing", "return_1d", "symbol_aapl"]
+        row = {"return_1d": -0.0125, "symbol_aapl": 1.0, "spy_return_1d": 0.003, "extra": 2.0}
+        expected = pd.DataFrame([{column: row.get(column, 0.0) for column in columns}])
+        with patch.object(training, "_require_ml_dependencies", side_effect=AssertionError("Training imports")):
+            actual = training._coerce_feature_frame(columns, row)
+        pd.testing.assert_frame_equal(actual, expected, check_exact=True)
+
     def test_incremental_features_match_full_frame_recomputation(self):
         from app.forecasting.feature_engineering import (
             RecursiveSymbolFeatureState,
