@@ -296,6 +296,8 @@ export function SimulationHistoryPage({ token, onUnauthorized }: SimulationHisto
   const [clearError, setClearError] = useState('')
 
   const abortRef = useRef<AbortController | null>(null)
+  const onUnauthorizedRef = useRef(onUnauthorized)
+  onUnauthorizedRef.current = onUnauthorized
 
   const loadHistory = useCallback(async () => {
     if (abortRef.current) abortRef.current.abort()
@@ -306,20 +308,22 @@ export function SimulationHistoryPage({ token, onUnauthorized }: SimulationHisto
     setError('')
     try {
       const data = await fetchSimulationHistory(token, controller.signal)
-      setHistory(data)
+      if (!controller.signal.aborted) setHistory(data)
     } catch (err) {
+      if (controller.signal.aborted) return
       if (err instanceof DOMException && err.name === 'AbortError') return
       if (err instanceof ApiError && err.status === 401) {
-        onUnauthorized('Your session expired. Log in again.')
+        onUnauthorizedRef.current('Your session expired. Log in again.')
         return
       }
       setError(err instanceof Error ? err.message : 'Unable to load simulation history.')
     } finally {
-      setIsLoading(false)
+      if (!controller.signal.aborted) setIsLoading(false)
     }
-  }, [token, onUnauthorized])
+  }, [token])
 
   useEffect(() => {
+    setHistory([])
     void loadHistory()
     return () => abortRef.current?.abort()
   }, [loadHistory])
@@ -365,6 +369,7 @@ export function SimulationHistoryPage({ token, onUnauthorized }: SimulationHisto
     navigate(`/instrument/${encodeURIComponent(item.assetSymbol)}/project`, {
       state: {
         prefill: {
+          userID: item.userID,
           years: item.projectionYears,
           initialAmount: item.initialAmount,
           monthlyContribution: item.monthlyContribution,

@@ -5,9 +5,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import numpy as np
 from anyio import WouldBlock
+from sqlalchemy.exc import OperationalError
 
 from app.api.routes import growth_projections as growth_projection_routes
 from app.integrations.alpaca.client import AlpacaMarketDataError
+from app.orm_models.simulation_history import SimulationHistoryDB
+from app.orm_models.user import UserDB
 from app.projections.assumptions import (
     build_projection_month_end_dates,
     derive_historical_projection_assumptions,
@@ -129,6 +132,72 @@ class LongTermProjectionThreadingTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LongTermProjectionApiTests(BaseAPITestCase):
+    @patch("app.projections.engine.fetch_daily_bar_rows", new_callable=AsyncMock)
+    def test_guest_projection_is_temporary_and_account_history_is_isolated(self, bars):
+        bars.return_value = self._projection_rows("MSFT")
+        body = {"symbol": "MSFT", "years": 5, "initialAmount": 1000, "simulationRuns": 250}
+        guest = self.client.post("/project/long-term", json=body)
+        self.assertEqual(guest.status_code, 200)
+        with self.TestingSessionLocal() as db:
+            self.assertEqual(db.query(SimulationHistoryDB).count(), 0)
+
+        first = self.auth_headers(self.register_and_login(email="first@example.com"))
+        second = self.auth_headers(self.register_and_login(email="second@example.com"))
+        self.assertEqual(self.client.get("/simulate/history", headers=first).json(), [])
+        saved = self.client.post("/project/long-term", json=body, headers=first)
+        self.assertEqual(saved.status_code, 200)
+        history = self.client.get("/simulate/history", headers=first).json()
+        self.assertEqual(len(history), 1)
+        self.assertEqual(self.client.get("/simulate/history", headers=second).json(), [])
+        path = "/simulate/history/" + history[0]["simulationId"]
+        self.assertEqual(self.client.patch(path, json={"notes": "test"}, headers=second).status_code, 404)
+        self.assertEqual(self.client.delete(path, headers=second).status_code, 404)
+        self.assertEqual(self.client.get("/simulate/history", headers=first).json(), history)
+
+    def test_invalid_sessions_and_database_errors_never_run_as_guests(self):
+        token = self.register_and_login()
+        requests = {
+            "/project/long-term": {"symbol": "MSFT", "years": 5, "initialAmount": 1000},
+            "/predict/forecast": {"symbol": "MSFT", "horizonDays": 1},
+            "/simulate/": {
+                "assetSymbol": "MSFT", "initialAmount": 1000,
+                "startDate": "2024-01-01", "endDate": "2024-02-01",
+            },
+        }
+        with (
+            patch("app.projections.engine.project_long_term", new_callable=AsyncMock) as project,
+            patch("app.forecasting.inference.predict_forecast", new_callable=AsyncMock) as forecast,
+            patch("app.api.routes.simulations.run_simulation", new_callable=AsyncMock) as simulate,
+        ):
+            for path, body in requests.items():
+                for header in ("", "Basic invalid", "Bearer", "Bearer invalid"):
+                    response = self.client.post(path, json=body, headers={"Authorization": header})
+                    self.assertEqual(response.status_code, 401)
+                with patch(
+                    "app.core.auth_dependencies.get_user_by_id",
+                    side_effect=OperationalError(None, None, Exception()),
+                ):
+                    with self.assertRaises(OperationalError):
+                        self.client.post(path, json=body, headers=self.auth_headers(token))
+            with self.TestingSessionLocal() as db:
+                user = db.query(UserDB).one()
+                user.isActive = False
+                db.commit()
+            for path, body in requests.items():
+                response = self.client.post(path, json=body, headers=self.auth_headers(token))
+                self.assertEqual(response.status_code, 403)
+            with self.TestingSessionLocal() as db:
+                user = db.query(UserDB).one()
+                user.isActive = True
+                user.sessionVersion += 1
+                db.commit()
+            for path, body in requests.items():
+                response = self.client.post(path, json=body, headers=self.auth_headers(token))
+                self.assertEqual(response.status_code, 401)
+            project.assert_not_awaited()
+            forecast.assert_not_awaited()
+            simulate.assert_not_awaited()
+
     @staticmethod
     def _projection_rows(symbol: str):
         base = {

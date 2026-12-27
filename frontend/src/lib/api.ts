@@ -1225,13 +1225,10 @@ export async function fetchForecast(
   horizonDays: number,
   signal?: AbortSignal,
 ): Promise<ForecastResponse> {
-  if (!token) {
-    throw new Error('Sign in to use the price forecast feature.')
-  }
   const response = await safeFetch(`${getApiUrl()}/predict/forecast`, {
     method: 'POST',
     headers: {
-      ...authHeaders(token),
+      ...authHeadersIfPresent(token),
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ symbol, horizonDays, historyWindowDays: 365 }),
@@ -1330,13 +1327,10 @@ export async function fetchGrowthProjection(
   payload: GrowthProjectionRequest,
   signal?: AbortSignal,
 ): Promise<GrowthProjectionResponse> {
-  if (!token) {
-    throw new Error('Sign in to run investment simulations.')
-  }
   const response = await safeFetch(`${getApiUrl()}/project/long-term`, {
     method: 'POST',
     headers: {
-      ...authHeaders(token),
+      ...authHeadersIfPresent(token),
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(payload),

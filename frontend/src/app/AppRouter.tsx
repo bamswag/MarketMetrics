@@ -312,6 +312,7 @@ function AppContent() {
   const [authRedirectError, setAuthRedirectError] = useState(
     () => initialRedirectPayload.redirectedAuthError ?? '',
   )
+  const [redirectingExpiredSession, setRedirectingExpiredSession] = useState(false)
 
   const [dashboardData, setDashboardData] = useState<DashboardData>(initialDashboardData)
   const [dashboardError, setDashboardError] = useState('')
@@ -360,6 +361,7 @@ function AppContent() {
   })
 
   const handleSessionExpired = useEffectEvent((message: string) => {
+    setRedirectingExpiredSession(true)
     for (const timeoutId of alertReconnectTimersRef.current.values()) {
       window.clearTimeout(timeoutId)
     }
@@ -401,6 +403,10 @@ function AppContent() {
     return () => window.removeEventListener('marketmetrics:session-expired', onSessionExpired)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []) // handleSessionExpired is a useEffectEvent — stable by design, excluded from deps
+
+  useEffect(() => {
+    if (location.pathname === '/login') setRedirectingExpiredSession(false)
+  }, [location.pathname])
 
   useEffect(() => {
     if (
@@ -1704,7 +1710,7 @@ function AppContent() {
             <>
               {token ? authenticatedHeader : guestHeader}
               <Suspense fallback={<RouteLoadingState />}>
-                <ForecastPage token={token || undefined} />
+                {!redirectingExpiredSession && <ForecastPage token={token || undefined} />}
               </Suspense>
             </>
           }
@@ -1715,7 +1721,15 @@ function AppContent() {
             <>
               {token ? authenticatedHeader : guestHeader}
               <Suspense fallback={<RouteLoadingState />}>
-                <GrowthProjectionPage token={token || undefined} />
+                {redirectingExpiredSession || (token && location.state?.prefill && isLoadingCurrentUser) ? (
+                  <RouteLoadingState />
+                ) : (
+                  <GrowthProjectionPage
+                    key={token ? 'account' : 'guest'}
+                    token={token || undefined}
+                    userID={currentUser?.userID}
+                  />
+                )}
               </Suspense>
             </>
           }

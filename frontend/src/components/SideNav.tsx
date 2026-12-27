@@ -71,19 +71,14 @@ export function SideNav({ token }: SideNavProps) {
     }
   }, [isOpen])
   const activeSymbol = symbolFromPath(location.pathname)
-  const symbolLinks = token && activeSymbol
+  const symbolLinks = activeSymbol
     ? [
         { to: `/forecast/${encodeURIComponent(activeSymbol)}`, label: 'Forecast' },
         { to: `/instrument/${encodeURIComponent(activeSymbol)}/project`, label: 'Simulator' },
       ]
     : []
-  const links = token
-    ? [
-        ...AUTH_LINKS.slice(0, 4),
-        ...symbolLinks,
-        ...AUTH_LINKS.slice(4),
-      ]
-    : GUEST_LINKS
+  const navigation = token ? AUTH_LINKS : GUEST_LINKS
+  const links = [...navigation.slice(0, 4), ...symbolLinks, ...navigation.slice(4)]
 
   return (
     <>

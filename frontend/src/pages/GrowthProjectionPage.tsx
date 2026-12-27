@@ -28,6 +28,7 @@ import '../styles/pages/GrowthProjectionPage.css'
 
 type GrowthProjectionPageProps = {
   token?: string
+  userID?: string
 }
 
 type OutcomeTone = 'positive' | 'negative' | 'neutral'
@@ -258,17 +259,19 @@ function ProjectionTooltip(props: any) {
 // ── Main component ────────────────────────────────────────────────────────────
 
 type HistoryPrefill = {
+  userID: string
   years?: number
   initialAmount?: number
   monthlyContribution?: number
   inflationRate?: number
 }
 
-export function GrowthProjectionPage({ token }: GrowthProjectionPageProps) {
+export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProps) {
   const { symbol: rawSymbol } = useParams<{ symbol: string }>()
   const symbol = rawSymbol?.toUpperCase() ?? ''
   const location = useLocation()
-  const prefill = (location.state as { prefill?: HistoryPrefill } | null)?.prefill ?? null
+  const savedInputs = (location.state as { prefill?: HistoryPrefill } | null)?.prefill
+  const prefill = token && userID && savedInputs?.userID === userID ? savedInputs : null
 
   // Form state — string values for display, derived numbers for calculations
   const [years, setYears] = useState(prefill?.years ?? 10)
@@ -395,7 +398,12 @@ export function GrowthProjectionPage({ token }: GrowthProjectionPageProps) {
     setResult(null)
     setError('')
     const cleanup = runSimulation()
-    return cleanup
+    return () => {
+      cleanup?.()
+      abortRef.current?.abort()
+      if (inputCommitDebounceRef.current) clearTimeout(inputCommitDebounceRef.current)
+      if (paramDebounceRef.current) clearTimeout(paramDebounceRef.current)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [symbol, token])
 
@@ -508,6 +516,8 @@ export function GrowthProjectionPage({ token }: GrowthProjectionPageProps) {
           </div>
         </div>
       </div>
+
+      {!token && <p className="forecast-hero-meta">Guest simulation · This result is temporary and won’t be saved.</p>}
 
       {/* ── Declining-trend warning ── */}
       {hasResults && isDeclineTrend && (
@@ -686,7 +696,7 @@ export function GrowthProjectionPage({ token }: GrowthProjectionPageProps) {
 
 
       {/* ── Error ── */}
-      {token && !isLoading && error && (
+      {!isLoading && error && (
         <div className="forecast-error-card" data-scroll-reveal="scale" data-scroll-tone="negative">
           <span className="forecast-error-icon">⚠️</span>
           <h2 className="forecast-error-title">Simulation unavailable</h2>
@@ -695,7 +705,7 @@ export function GrowthProjectionPage({ token }: GrowthProjectionPageProps) {
       )}
 
       {/* ── Loading skeleton (first load only — param updates keep showing the chart) ── */}
-      {token && isFirstLoad && (
+      {isFirstLoad && (
         <div className="projection-loading">
           <div className="forecast-skeleton" style={{ height: 96, borderRadius: 22 }} />
           <div className="forecast-skeleton" style={{ height: 380, borderRadius: 22 }} />

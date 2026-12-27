@@ -98,19 +98,16 @@ class SimulationAndHistoryTests(BaseAPITestCase):
             (date(2024, 4, 1), 130.0),
         ]
 
-        response = self.client.post(
-            "/simulate/",
-            headers=self.auth_headers(token),
-            json={
-                "assetSymbol": "AAPL",
-                "initialAmount": 1000,
-                "strategy": "dollar_cost_averaging",
-                "recurringContribution": 200,
-                "contributionFrequency": "monthly",
-                "startDate": "2024-01-02",
-                "endDate": "2024-04-01",
-            },
-        )
+        request = {
+            "assetSymbol": "AAPL",
+            "initialAmount": 1000,
+            "strategy": "dollar_cost_averaging",
+            "recurringContribution": 200,
+            "contributionFrequency": "monthly",
+            "startDate": "2024-01-02",
+            "endDate": "2024-04-01",
+        }
+        response = self.client.post("/simulate/", headers=self.auth_headers(token), json=request)
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()
@@ -124,6 +121,16 @@ class SimulationAndHistoryTests(BaseAPITestCase):
         # companyName must be a real string, not a coroutine repr
         self.assertIsInstance(payload["companyName"], str)
         self.assertNotIn("coroutine", payload["companyName"])
+        guest = self.client.post("/simulate/", json=request)
+        self.assertEqual(guest.status_code, 200)
+        self.assertEqual(guest.json(), payload)
+        self.assertEqual(self.client.get("/simulate/history", headers=self.auth_headers(token)).json(), [])
+
+    def test_guest_cannot_access_or_mutate_history(self):
+        self.assertEqual(self.client.get("/simulate/history").status_code, 401)
+        self.assertEqual(self.client.delete("/simulate/history").status_code, 401)
+        self.assertEqual(self.client.delete("/simulate/history/fixture").status_code, 401)
+        self.assertEqual(self.client.patch("/simulate/history/fixture", json={"notes": "test"}).status_code, 401)
 
     def test_history_empty_initially(self):
         """GET /simulate/history returns empty list for a new user."""

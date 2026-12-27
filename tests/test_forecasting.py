@@ -262,6 +262,20 @@ class ForecastConcurrencyTests(unittest.TestCase):
 
 @unittest.skipUnless(ML_DEPENDENCIES_AVAILABLE, "ML dependencies are not installed")
 class PredictionPipelineTests(BaseAPITestCase):
+    def test_guest_forecast_matches_authenticated_forecast_without_history(self):
+        request = {"symbol": "AAPL", "horizonDays": 1}
+        with patch(
+            "app.forecasting.inference.predict_forecast",
+            return_value=ForecastConcurrencyTests._response_payload(),
+        ):
+            guest = self.client.post("/predict/forecast", json=request)
+            self.assertEqual(guest.status_code, 200)
+            headers = self.auth_headers(self.register_and_login())
+            signed = self.client.post("/predict/forecast", json=request, headers=headers)
+            self.assertEqual(signed.status_code, 200)
+            self.assertEqual(guest.json(), signed.json())
+            self.assertEqual(self.client.get("/simulate/history", headers=headers).json(), [])
+
     @staticmethod
     def _mock_bars_for_symbol(symbol: str):
         base = {

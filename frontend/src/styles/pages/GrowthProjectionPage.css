@@ -718,8 +718,12 @@
     grid-template-columns: 1fr 1fr;
   }
 
+  .projection-summary-card {
+    padding: 14px 10px;
+  }
+
   .projection-summary-value {
-    font-size: 1.3rem;
+    font-size: clamp(1rem, 5vw, 1.3rem);
   }
 
   .projection-chart-wrap {

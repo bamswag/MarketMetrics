@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.core.auth_dependencies import get_current_user
+from app.core.auth_dependencies import get_current_user, get_optional_current_user
 from app.core.db_dependencies import get_db
 from app.orm_models.user import UserDB
 from app.schemas.simulation_history import SimulationHistoryNoteUpdate, SimulationHistoryOut
@@ -17,10 +17,9 @@ from app.services.simulations import run_simulation
 router = APIRouter(prefix="/simulate", tags=["Simulation"])
 
 
-@router.post("/", response_model=SimulationResult)
+@router.post("/", response_model=SimulationResult, dependencies=[Depends(get_optional_current_user)])
 async def simulate(
     payload: SimulationRequest,
-    user: UserDB = Depends(get_current_user),
 ):
     return await run_simulation(payload)
 

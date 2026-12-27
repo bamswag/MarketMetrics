@@ -575,8 +575,10 @@ export function ForecastPage({ token }: ForecastPageProps) {
       </div>
 
 
+      {!token && <p className="forecast-hero-meta">Guest forecast · This result is temporary and won’t be saved.</p>}
+
       {/* ── Error ── */}
-      {token && !isLoading && error && (
+      {!isLoading && error && (
         <div className="forecast-error-card" data-scroll-reveal="scale" data-scroll-tone="negative">
           <span className="forecast-error-icon">{is503 ? '🤖' : '⚠️'}</span>
           <h2 className="forecast-error-title">
@@ -591,7 +593,7 @@ export function ForecastPage({ token }: ForecastPageProps) {
       )}
 
       {/* ── Loading skeleton ── */}
-      {token && isLoading && (
+      {isLoading && (
         <div className="forecast-loading">
           <div className="forecast-skeleton" style={{ height: 180, borderRadius: 22 }} />
           <div className="forecast-skeleton" style={{ height: 360, borderRadius: 22 }} />
@@ -603,7 +605,7 @@ export function ForecastPage({ token }: ForecastPageProps) {
       )}
 
       {/* ── Verdict / summary card ── */}
-      {token && !isLoading && !error && result && verdict && (
+      {!isLoading && !error && result && verdict && (
         <div
           className={`forecast-verdict-card forecast-verdict-card--${verdict.tone}`}
           data-scroll-reveal="illuminate"
@@ -661,7 +663,7 @@ export function ForecastPage({ token }: ForecastPageProps) {
         </div>
       )}
 
-      {token && !isLoading && !error && result && (
+      {!isLoading && !error && result && (
         <div className="forecast-last-check" data-scroll-reveal="fade">
           <span className="forecast-last-check-title">How did the last forecast do?</span>
           {lastForecastReview ? (
@@ -699,7 +701,7 @@ export function ForecastPage({ token }: ForecastPageProps) {
       )}
 
       {/* ── Chart ── */}
-      {token && !isLoading && !error && result && chartData.length > 0 && (
+      {!isLoading && !error && result && chartData.length > 0 && (
         <div className="forecast-chart-card" data-scroll-reveal="chart" data-scroll-tone={verdict?.tone ?? 'neutral'}>
           <div className="forecast-chart-header">
             <div className="forecast-chart-header-top">
@@ -876,7 +878,7 @@ export function ForecastPage({ token }: ForecastPageProps) {
       )}
 
       {/* ── Bottom grid: accuracy + signals ── */}
-      {token && !isLoading && !error && result && (
+      {!isLoading && !error && result && (
         <div className="forecast-bottom-grid" data-scroll-stagger>
           {/* Accuracy */}
           <div className="forecast-accuracy-card" data-scroll-item>
@@ -989,7 +991,7 @@ export function ForecastPage({ token }: ForecastPageProps) {
         </div>
       )}
 
-      {token && !isLoading && !error && result && (
+      {!isLoading && !error && result && (
         <div className="forecast-page-note" data-scroll-reveal="fade" style={{ marginTop: '24px', padding: '16px 20px', borderRadius: '20px', background: 'rgba(148, 163, 184, 0.08)', border: '1px solid rgba(148, 163, 184, 0.16)' }}>
           <p style={{ margin: 0, fontSize: '0.95rem', color: 'var(--muted)', lineHeight: '1.5' }}>
             Forecasts are estimates, not guarantees. Use them as learning support, not financial advice.
@@ -997,7 +999,7 @@ export function ForecastPage({ token }: ForecastPageProps) {
         </div>
       )}
 
-      {token && !isLoading && !error && result && (
+      {!isLoading && !error && result && (
         <SimilarInstrumentsSection
           assetCategory={instrument?.assetCategory}
           instrumentName={instrument?.companyName ?? companyName}
@@ -1006,7 +1008,7 @@ export function ForecastPage({ token }: ForecastPageProps) {
       )}
 
       {/* ── Related tools ── */}
-      {token && !isLoading && !error && result && (
+      {!isLoading && !error && result && (
         <div className="forecast-page-cta-group" data-scroll-stagger>
           <div className="forecast-page-cta-card" data-scroll-item data-scroll-tone="dual">
             <div className="forecast-page-cta-info">
@@ -1040,7 +1042,7 @@ export function ForecastPage({ token }: ForecastPageProps) {
       )}
 
       {/* ── Disclaimer ── */}
-      {token && !isLoading && !error && result && (
+      {!isLoading && !error && result && (
         <div className="forecast-disclaimer" data-scroll-reveal="fade">
           <WarningIcon />
           <p>

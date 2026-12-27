@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from anyio import CapacityLimiter, WouldBlock
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
+from app.core.auth_dependencies import get_optional_current_user
 from app.integrations.alpaca.client import AlpacaMarketDataError
 from app.schemas.forecasts import PredictionRequest, PredictionResponse
 
@@ -10,7 +11,7 @@ router = APIRouter(prefix="/predict", tags=["Prediction"])
 _forecast_capacity = CapacityLimiter(1)
 
 
-@router.post("/forecast", response_model=PredictionResponse)
+@router.post("/forecast", response_model=PredictionResponse, dependencies=[Depends(get_optional_current_user)])
 async def forecast_prices(
     payload: PredictionRequest,
 ):

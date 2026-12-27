@@ -854,16 +854,12 @@ export function InstrumentPage({
                 See where {symbol} could be heading — powered by a trained ML model.
               </p>
             </div>
-            {token ? (
-              <Link
-                className="primary-action primary-action--teal instrument-cta-action"
-                to={`/forecast/${encodeURIComponent(symbol)}`}
-              >
-                <span>Run forecast</span>
-              </Link>
-            ) : (
-              <span className="instrument-forecast-cta-lock">Sign in to run forecasts</span>
-            )}
+            <Link
+              className="primary-action primary-action--teal instrument-cta-action"
+              to={`/forecast/${encodeURIComponent(symbol)}`}
+            >
+              <span>Run forecast</span>
+            </Link>
           </div>
           <div className="instrument-forecast-cta instrument-forecast-cta--simulator" data-scroll-item data-scroll-tone="dual">
             <div className="instrument-forecast-cta-info">
@@ -884,15 +880,13 @@ export function InstrumentPage({
               >
                 <span>Simulate</span>
               </button>
-            ) : token ? (
+            ) : (
               <Link
                 className="primary-action primary-action--teal instrument-cta-action"
                 to={`/instrument/${encodeURIComponent(symbol)}/project`}
               >
                 <span>Simulate</span>
               </Link>
-            ) : (
-              <span className="instrument-forecast-cta-lock">Sign in to simulate</span>
             )}
           </div>
         </div>
