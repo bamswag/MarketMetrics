@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import {
   Area,
@@ -14,7 +14,6 @@ import {
 import { MoverLogo } from '../components/MoverLogo'
 import { SimilarInstrumentsSection } from '../components/SimilarInstrumentsSection'
 import {
-  ApiError,
   fetchGrowthProjection,
   fetchInstrumentDetail,
   type GrowthProjectionResponse,
@@ -279,11 +278,8 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
   const [monthlyContributionStr, setMonthlyContributionStr] = useState(String(prefill?.monthlyContribution ?? 0))
   const [inflationAdjust, setInflationAdjust] = useState(prefill ? (prefill.inflationRate ?? 0) > 0 : false)
 
-  // Committed numeric values — only updated 600 ms after the user stops typing
-  // (string state above controls the visible input; these drive the simulation)
-  const [initialAmount, setInitialAmount] = useState(prefill?.initialAmount ?? 1000)
-  const [monthlyContribution, setMonthlyContribution] = useState(prefill?.monthlyContribution ?? 0)
-  const inputCommitDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const previousScope = useRef<{ symbol: string; token?: string } | null>(null)
 
   // Async state
   const [result, setResult] = useState<GrowthProjectionResponse | null>(null)
@@ -295,130 +291,61 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
   const [hasAnimatedProjectionChart, setHasAnimatedProjectionChart] = useState(false)
   const chartMotionAllowed = useChartMotionAllowed()
 
-  const abortRef = useRef<AbortController | null>(null)
-
   useEffect(() => {
     const updateWidth = () => setViewportWidth(window.innerWidth)
     window.addEventListener('resize', updateWidth, { passive: true })
     return () => window.removeEventListener('resize', updateWidth)
   }, [])
-  // Gate: auto-run only fires after the first simulation has returned results
-  const initialRunDoneRef = useRef(false)
-  // Debounce timer for param-change auto-run
-  const paramDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     if (!symbol) return
     void fetchInstrumentDetail(token, symbol, '1M').then(setInstrument).catch(() => null)
   }, [symbol, token])
 
-  function handleInitialAmountChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const clean = sanitiseAmount(e.target.value)
-    setInitialAmountStr(clean)
-    // Debounce numeric commit so the simulation doesn't fire on every keystroke
-    if (inputCommitDebounceRef.current) clearTimeout(inputCommitDebounceRef.current)
-    inputCommitDebounceRef.current = setTimeout(() => {
-      setInitialAmount(clean === '' ? 0 : Math.max(0, parseInt(clean, 10) || 0))
-    }, 600)
-  }
-
-  function handleMonthlyContributionChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const clean = sanitiseAmount(e.target.value)
-    setMonthlyContributionStr(clean)
-    if (inputCommitDebounceRef.current) clearTimeout(inputCommitDebounceRef.current)
-    inputCommitDebounceRef.current = setTimeout(() => {
-      setMonthlyContribution(clean === '' ? 0 : Math.max(0, parseInt(clean, 10) || 0))
-    }, 600)
-  }
-
-  const runSimulation = useCallback(() => {
+  useEffect(() => {
     if (!symbol) return
-
-    if (abortRef.current) abortRef.current.abort()
     const controller = new AbortController()
-    abortRef.current = controller
-    let cancelled = false
-
+    const previous = previousScope.current
+    const newScope = !previous || previous.symbol !== symbol || previous.token !== token
+    previousScope.current = { symbol, token }
+    if (newScope) setResult(null)
     setIsLoading(true)
     setError('')
 
-    fetchGrowthProjection(
-      token,
-      {
-        symbol,
-        years,
-        initialAmount,
-        recurringContribution: monthlyContribution,
-        contributionFrequency: 'monthly',
-        inflationRate: inflationAdjust ? 0.025 : 0,
-        simulationRuns: 1000,
-      },
-      controller.signal,
-    )
-      .then((data) => {
-        if (!cancelled) {
-          setResult(data)
-          setSimulationVersion((v) => v + 1)
-          initialRunDoneRef.current = true
-        }
-      })
-      .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          cancelled = true
-          return
-        }
-        if (!cancelled) {
-          const msg =
-            err instanceof ApiError
-              ? err.message
-              : err instanceof Error
-                ? err.message
-                : 'Unable to run simulation right now.'
-          setError(msg)
-          setResult(null)
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false)
-      })
+    async function runSimulation() {
+      try {
+        const data = await fetchGrowthProjection(
+          token,
+          {
+            symbol,
+            years,
+            initialAmount: Number(initialAmountStr),
+            recurringContribution: Number(monthlyContributionStr),
+            contributionFrequency: 'monthly',
+            inflationRate: inflationAdjust ? 0.025 : 0,
+            simulationRuns: 1000,
+          },
+          controller.signal,
+        )
+        if (controller.signal.aborted) return
+        setResult(data)
+        setSimulationVersion((v) => v + 1)
+      } catch (err) {
+        if (controller.signal.aborted) return
+        setError(err instanceof Error ? err.message : 'Unable to run simulation right now.')
+        setResult(null)
+      } finally {
+        if (!controller.signal.aborted) setIsLoading(false)
+      }
+    }
 
+    // Read both fields together after editing stops, even during the first run.
+    const timer = setTimeout(runSimulation, newScope ? 0 : 600)
     return () => {
-      cancelled = true
+      clearTimeout(timer)
       controller.abort()
     }
-  }, [token, symbol, years, initialAmount, monthlyContribution, inflationAdjust])
-
-  // Keep a stable ref so the debounced callback always calls the latest closure
-  const runSimulationRef = useRef(runSimulation)
-  runSimulationRef.current = runSimulation
-
-  // Initial run whenever symbol or token changes — clears stale data
-  useEffect(() => {
-    initialRunDoneRef.current = false
-    setResult(null)
-    setError('')
-    const cleanup = runSimulation()
-    return () => {
-      cleanup?.()
-      abortRef.current?.abort()
-      if (inputCommitDebounceRef.current) clearTimeout(inputCommitDebounceRef.current)
-      if (paramDebounceRef.current) clearTimeout(paramDebounceRef.current)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [symbol, token])
-
-  // Auto-run on param changes (debounced 300ms), gated until first result is ready
-  useEffect(() => {
-    if (!initialRunDoneRef.current) return
-    if (paramDebounceRef.current) clearTimeout(paramDebounceRef.current)
-    paramDebounceRef.current = setTimeout(() => {
-      runSimulationRef.current()
-    }, 300)
-    return () => {
-      if (paramDebounceRef.current) clearTimeout(paramDebounceRef.current)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [years, initialAmount, monthlyContribution, inflationAdjust])
+  }, [symbol, token, years, initialAmountStr, monthlyContributionStr, inflationAdjust, attempt])
 
   const chartData = useMemo(() => {
     if (!result) return []
@@ -649,7 +576,7 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
               <input
                 className="projection-input"
                 inputMode="numeric"
-                onChange={handleInitialAmountChange}
+                onChange={(event) => setInitialAmountStr(sanitiseAmount(event.target.value))}
                 placeholder="1000"
                 type="text"
                 value={initialAmountStr}
@@ -665,7 +592,7 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
               <input
                 className="projection-input"
                 inputMode="numeric"
-                onChange={handleMonthlyContributionChange}
+                onChange={(event) => setMonthlyContributionStr(sanitiseAmount(event.target.value))}
                 placeholder="0"
                 type="text"
                 value={monthlyContributionStr}
@@ -701,6 +628,9 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
           <span className="forecast-error-icon">⚠️</span>
           <h2 className="forecast-error-title">Simulation unavailable</h2>
           <p className="forecast-error-sub">{error}</p>
+          <button className="ghost-action" type="button" onClick={() => setAttempt((v) => v + 1)}>
+            Try again
+          </button>
         </div>
       )}
 

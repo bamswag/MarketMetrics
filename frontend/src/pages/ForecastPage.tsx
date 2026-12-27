@@ -426,6 +426,7 @@ export function ForecastPage({ token }: ForecastPageProps) {
     : 14
 
   const [horizon, setHorizon] = useState(validInitial)
+  const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<ForecastResponse | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState('')
@@ -491,7 +492,7 @@ export function ForecastPage({ token }: ForecastPageProps) {
       cancelled = true
       controller.abort()
     }
-  }, [symbol, token, horizon])
+  }, [symbol, token, horizon, attempt])
 
   // Chart data
   const chartData = useMemo(
@@ -589,6 +590,9 @@ export function ForecastPage({ token }: ForecastPageProps) {
               ? `The prediction model hasn\u2019t been trained for ${symbol} yet. Try a major stock or crypto symbol.`
               : error}
           </p>
+          <button className="ghost-action" type="button" onClick={() => setAttempt((v) => v + 1)}>
+            Try again
+          </button>
         </div>
       )}
 

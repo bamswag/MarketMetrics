@@ -1190,6 +1190,41 @@ export async function updateUserPreferences(
 
 // ── Forecast / Price Prediction ──────────────────────────────────────────────
 
+async function postCalculation<T>(
+  path: string,
+  token: string | undefined,
+  payload: object,
+  signal?: AbortSignal,
+): Promise<T> {
+  const url = `${getApiUrl()}${path}`
+  const options = {
+    method: 'POST',
+    headers: { ...authHeadersIfPresent(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  }
+  const response = await safeFetch(url, options)
+  if (response.status !== 429) return parseResponse<T>(response)
+
+  // Capacity is checked before execution or history writes. A cancelled browser
+  // request can still occupy the server slot. Retry only this rejection, once.
+  const seconds = Number(response.headers.get('Retry-After')) || 2
+  signal?.throwIfAborted()
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, seconds * 1000)
+    function onAbort() {
+      clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+  signal?.throwIfAborted()
+  return parseResponse<T>(await safeFetch(url, options))
+}
+
 export type ForecastPoint = {
   date: string
   predictedClose: number
@@ -1225,16 +1260,7 @@ export async function fetchForecast(
   horizonDays: number,
   signal?: AbortSignal,
 ): Promise<ForecastResponse> {
-  const response = await safeFetch(`${getApiUrl()}/predict/forecast`, {
-    method: 'POST',
-    headers: {
-      ...authHeadersIfPresent(token),
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ symbol, horizonDays, historyWindowDays: 365 }),
-    signal,
-  })
-  return parseResponse<ForecastResponse>(response)
+  return postCalculation('/predict/forecast', token, { symbol, horizonDays, historyWindowDays: 365 }, signal)
 }
 
 // ── Growth Projections ────────────────────────────────────────────────────────
@@ -1327,16 +1353,7 @@ export async function fetchGrowthProjection(
   payload: GrowthProjectionRequest,
   signal?: AbortSignal,
 ): Promise<GrowthProjectionResponse> {
-  const response = await safeFetch(`${getApiUrl()}/project/long-term`, {
-    method: 'POST',
-    headers: {
-      ...authHeadersIfPresent(token),
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-    signal,
-  })
-  return parseResponse<GrowthProjectionResponse>(response)
+  return postCalculation('/project/long-term', token, payload, signal)
 }
 
 // ── Simulation History ────────────────────────────────────────────────────────
