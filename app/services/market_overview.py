@@ -203,6 +203,7 @@ async def _rank_period_candidates(
 
     end_date = date.today()
     start_date = end_date - timedelta(days=window_days - 1)
+    is_week = window_days == FEATURED_MOVER_LOOKBACK_DAYS[FeaturedMoverPeriod.week]
     snapshots, history_map = await asyncio.gather(
         fetch_snapshots(symbols, asset_class_map=asset_class_map),
         fetch_daily_close_series_batch(
@@ -237,14 +238,15 @@ async def _rank_period_candidates(
                         end=end_date,
                     )
                 except Exception as exc:
-                    if not _confirmed_no_history(exc):
+                    if is_week or not _confirmed_no_history(exc):
                         complete = False
                     return None
 
-        if not history:
-            return None
-
         history = _valid_featured_points(history)
+        if is_week:
+            history = [(day, close) for day, close in history if start_date <= day <= end_date]
+            if not history:
+                complete = False
         if not history:
             return None
         base_close = history[0][1]
@@ -264,6 +266,15 @@ async def _rank_period_candidates(
             "change_percent_value": change_percent_value,
             "volume": _to_int(snapshot.get("volume") if snapshot else None),
             "_historical_series": history,
+            # Holiday weeks may have fewer than five equity sessions. Require
+            # observations near both ends of the requested week, never padding it.
+            "_short_week": (
+                is_week
+                and asset_class_map[symbol] == "us_equity"
+                and 3 <= len(history) < 5
+                and history[0][0] <= start_date + timedelta(days=2)
+                and history[-1][0] >= end_date - timedelta(days=3)
+            ),
         }
 
     # Process in batches to avoid creating hundreds of coroutines simultaneously,
@@ -555,7 +566,13 @@ async def _build_featured_mover_response(
             asset_class_map=asset_class_map,
         )
 
-    for index, candidate in enumerate(candidates):
+    ranked_candidates = list(enumerate(candidates))
+    if period == FeaturedMoverPeriod.week:
+        # Keep the established five-point ranking first. Within each group
+        # the original percentage order is preserved.
+        ranked_candidates.sort(key=lambda entry: entry[1]["_short_week"])
+
+    for index, candidate in ranked_candidates:
         symbol = candidate["symbol"]
         if period == FeaturedMoverPeriod.day:
             try:
@@ -568,7 +585,9 @@ async def _build_featured_mover_response(
         else:
             points = candidate["_historical_series"]
 
-        if len(points) < 5 or len({round(close, 12) for _, close in points}) < 2:
+        if len(points) < 5 and not candidate.get("_short_week"):
+            continue
+        if len({round(close, 12) for _, close in points}) < 2:
             continue
         if not complete:
             title = title.replace("Top ", "Best available ", 1)
@@ -584,6 +603,9 @@ async def _build_featured_mover_response(
             partial=not complete,
         ), complete
 
+    if period == FeaturedMoverPeriod.week and candidates:
+        # A positive move without a usable chart is different from no gainers.
+        complete = False
     return FeaturedMoverResponse(
         period=period, direction=direction, asset=asset, title=title, partial=not complete,
     ), complete

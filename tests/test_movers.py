@@ -236,6 +236,73 @@ class HomepageMoverTests(BaseAPITestCase):
         self.fetch_daily_close_series_batch.return_value = {"NVDA": self.history[:4], "AAPL": self.history}
         self.get_daily_close_series_cached.side_effect = TimeoutError()
 
+    def test_weekly_short_sessions_use_only_real_closes(self):
+        for end, days in (
+            (date(2026, 12, 30), [24, 28, 29, 30]),
+            (date(2026, 12, 27), [21, 22, 23, 24]),
+            (date(2026, 12, 28), [22, 23, 24, 28]),
+        ):
+            with self.subTest(end=end), patch.object(market_overview, "date") as clock:
+                market_overview._featured_mover_cache.clear()
+                clock.today.return_value = end
+                history = [(date(2026, 12, day), 100 + i) for i, day in enumerate(days)]
+                self.fetch_daily_close_series_batch.return_value = {"NVDA": history, "AAPL": history}
+                result = asyncio.run(get_featured_mover(**self.options))
+                self.assertIsNotNone(result.mover)
+                self.assertEqual(result.mover.symbol, "NVDA")
+                self.assertEqual(result.mover.change_percent, "30.00%")
+                self.assertEqual([(p.date.date(), p.close) for p in result.historicalSeries], history)
+                self.assertFalse(result.partial)
+                self.assertEqual(self.fetch_daily_close_series_batch.await_args.kwargs["start"], end - timedelta(days=6))
+                self.assertEqual(self.fetch_daily_close_series_batch.await_args.kwargs["end"], end)
+                self.assertIs(asyncio.run(get_featured_mover(**self.options)), result)
+
+    def test_weekly_partial_snapshot_can_recover_a_short_chart(self):
+        self.fetch_snapshots.side_effect = [{"AAPL": {"price": 110}}, self.fetch_snapshots.return_value]
+        short = [self.history[0], *self.history[2:]]
+        self.fetch_daily_close_series_batch.return_value = {"NVDA": short, "AAPL": short}
+        partial = asyncio.run(get_featured_mover(**self.options))
+        self.assertTrue(partial.partial)
+        self.assertEqual(partial.mover.symbol, "AAPL")
+        self.assertNotIn("Top", partial.title)
+        self.assertFalse(market_overview._featured_mover_cache)
+        recovered = asyncio.run(get_featured_mover(**self.options))
+        self.assertFalse(recovered.partial)
+        self.assertEqual(recovered.mover.symbol, "NVDA")
+
+    def test_weekly_coverage_excludes_out_of_window_and_duplicate_points(self):
+        start = self.history[0][0]
+        history = [(start - timedelta(days=1), 10), self.history[0], *self.history[2:],
+                   self.history[-1], (date.today() + timedelta(days=1), 200)]
+        self.fetch_daily_close_series_batch.return_value = {"NVDA": history, "AAPL": history}
+        result = asyncio.run(get_featured_mover(**self.options))
+        self.assertEqual(result.mover.change_percent, "30.00%")
+        self.assertEqual([point.close for point in result.historicalSeries], [100, 102, 103, 104])
+
+    def test_short_crypto_series_is_not_an_equity_holiday(self):
+        self.universe["crypto"] = ["BTC/USD"]
+        self.fetch_snapshots.return_value = {"BTC/USD": {"price": 130}}
+        self.fetch_daily_close_series_batch.return_value = {"BTC/USD": self.history[:4]}
+        result = asyncio.run(get_featured_mover(**{**self.options, "asset": FeaturedMoverAsset.crypto}))
+        self.assertTrue(result.partial)
+        self.assertIsNone(result.mover)
+
+    def test_weekly_unusable_history_is_distinct_from_no_gainers(self):
+        for history in ([], self.history[:1], self.history[:2], self.history[:3],
+                        [(day, 100) for day, _ in self.history]):
+            with self.subTest(history=history):
+                self.fetch_daily_close_series_batch.return_value = {"NVDA": history, "AAPL": history}
+                result = asyncio.run(get_featured_mover(**self.options))
+                self.assertTrue(result.partial)
+                self.assertIsNone(result.mover)
+                self.assertEqual(result.historicalSeries, [])
+                self.assertFalse(market_overview._featured_mover_cache)
+        self.fetch_daily_close_series_batch.return_value = {"NVDA": self.history, "AAPL": self.history}
+        self.fetch_snapshots.return_value = {"NVDA": {"price": 90}, "AAPL": {"price": 95}}
+        empty = asyncio.run(get_featured_mover(**self.options))
+        self.assertFalse(empty.partial)
+        self.assertIsNone(empty.mover)
+
     def test_holiday_week_skips_short_flat_and_invalid_leaders(self):
         for history in (self.history[:4], [(day, 100) for day, _ in self.history],
                         self.history[:4] + [(self.history[-1][0], float("inf"))]):

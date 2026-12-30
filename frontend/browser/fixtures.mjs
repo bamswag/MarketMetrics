@@ -138,12 +138,16 @@ export async function installFixtures(context, origin) {
           return route.fulfill({ status: 502, headers, json: { detail: 'Market data unavailable' } })
         }
         const empty = featured.emptyWeek && selection.period === 'week'
+        const prices = selection.direction === 'loser' ? [159, 156, 153, 150] : [150, 153, 156, 159]
+        const history = selection.period === 'week'
+          ? [24, 28, 29, 30].map((day, i) => ({ date: `2026-12-${day}`, close: prices[i] }))
+          : series
         const mover = selection.direction === 'loser'
-          ? { ...stock, symbol: 'MSFT', name: 'Microsoft', change_percent: '-2%', change_amount: -3 }
-          : stock
+          ? { ...stock, symbol: 'MSFT', name: 'Microsoft', price: 150, change_percent: '-5.66%', change_amount: -9 }
+          : { ...stock, change_percent: '+6%', change_amount: 9 }
         return send({
           ...selection, title: selection.direction === 'loser' ? 'Top loser' : 'Top gainer',
-          mover: empty ? null : mover, historicalSeries: empty ? [] : series, source: 'fixture', partial: featured.partial,
+          mover: empty ? null : mover, historicalSeries: empty ? [] : history, source: 'fixture', partial: featured.partial,
         })
       }
       case '/alerts/': return send({ activeAlerts: [], pausedAlerts: [], triggeredAlerts: [], totalCount: 0 })

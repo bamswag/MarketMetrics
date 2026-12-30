@@ -144,7 +144,7 @@ for (const width of [320, 1440]) {
   }
 }
 
-test('weekly featured chart draws a line and follows the selected filters', async t => {
+test('four-session holiday chart draws a line and follows the selected filters', async t => {
   const { page, calls } = await open(t, 390, 'dark')
   await page.goto(origin + '/')
   const card = page.locator('.featured-mover-shell')
@@ -152,6 +152,7 @@ test('weekly featured chart draws a line and follows the selected filters', asyn
   const line = card.locator('path.recharts-area-curve')
   await line.waitFor()
   assert.ok(await line.evaluate(el => el.getTotalLength() > 0))
+  assert.match(await card.locator('.hero-gainer-chart .sr-only').textContent(), /First .*150.*latest .*159/)
   await page.getByLabel('Featured mover direction').selectOption('loser')
   await card.getByText(/MSFT week chart/).waitFor({ state: 'attached' })
   await page.getByLabel('Featured mover asset type').selectOption('stocks')
