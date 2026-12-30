@@ -1,18 +1,36 @@
+{
+	# The access log records failures without the raw proxy error or request.
+	log {
+		exclude http.log.error
+	}
+}
+
 marketmetrics.dev, www.marketmetrics.dev {
-    encode zstd gzip
+	encode zstd gzip
 
-    header {
-        X-Content-Type-Options nosniff
-        X-Frame-Options DENY
-        Referrer-Policy strict-origin-when-cross-origin
-        Permissions-Policy "camera=(), microphone=(), geolocation=()"
-        -Server
-    }
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
 
-    reverse_proxy app:8000
+	reverse_proxy app:8000
 
-    log {
-        output stdout
-        format console
-    }
+	log {
+		output stdout
+		format filter {
+			wrap console
+			request>uri delete
+			request>host delete
+			request>headers delete
+			request>remote_ip delete
+			request>remote_port delete
+			request>client_ip delete
+			request>tls delete
+			user_id delete
+			resp_headers delete
+		}
+	}
 }
