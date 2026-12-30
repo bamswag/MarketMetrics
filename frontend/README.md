@@ -13,10 +13,10 @@ Built with:
 
 ## Running the Frontend
 
-From this folder:
+From this folder with Node.js 24 and npm:
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -75,8 +75,9 @@ src/
 - Login (`/login`)
 - Signup (`/signup`)
 - Forgot password (`/forgot-password`)
-- Reset password (`/reset-password/:token`)
-- Email verification (`/verify-email/:token`)
+- Reset password (`/reset-password`, `/reset-password/:token`)
+- Email verification (`/verify-email`, `/verify-email/:token`)
+- Guides (`/guides`)
 - Terms and privacy (`/terms`, `/privacy`)
 - Search results (`/search-results/:query`)
 - Instrument detail (`/instrument/:symbol`)
@@ -84,7 +85,11 @@ src/
 - Forecast (`/forecast/:symbol`)
 - Growth projection (`/instrument/:symbol/project`)
 
-Note: Forecast and projection routes are public in the router and the backend, but the current `fetchForecast` and `fetchGrowthProjection` API helpers still require a token before making requests.
+Guests can run forecasts and projections. Guest results are temporary and reset on reload. The client sends a token when available. An expired session prompts sign-in. Only signed-in projections save to history.
+
+The calculation pages cancel superseded requests and pending retries. Projection edits made close together run with the latest values. Browser cancellation can leave server work running.
+
+On HTTP 429, the client retries once after the delay in `Retry-After` (two seconds by default). If the service is still busy, select **Try again**.
 
 **Signed-in only:**
 
@@ -92,7 +97,7 @@ Note: Forecast and projection routes are public in the router and the backend, b
 - Tracked symbols (`/tracked-symbols`)
 - Account (`/account`)
 - Settings (`/settings`)
-- Projection/simulation history (`/history`)
+- Projection history (`/simulation-history`)
 
 **Admin only (requires `isAdmin`):**
 
@@ -147,4 +152,16 @@ The WebSocket connections poll Alpaca every 30 seconds under the hood — they a
 
 ## Testing
 
-There is currently no automated frontend test suite. Backend tests exist (99 passing), but no Jest/Vitest/React Testing Library coverage has been written for the frontend components. This is future work.
+From `frontend/` with Node.js 24, run the locked install, unit tests, build and browser checks.
+
+```sh
+npm ci
+npm run test
+npm run build
+npx playwright install chromium
+npm run test:browser
+```
+
+Vitest covers [chart utilities](src/lib/chartUtils.test.ts) and [calculation requests](src/lib/calculations.test.ts). The [browser suite](browser/README.md) starts Vite on loopback and uses synthetic fixtures. For installed Chrome or Chromium, set `BROWSER_EXECUTABLE` to its absolute executable path and skip the Chromium download.
+
+The [frontend workflow](../.github/workflows/frontend.yml) runs these checks on pull requests and pushes to `main`, installing Chromium with `--with-deps` on Linux. Run `npm run lint` separately. CI reports all findings and fails on fatal errors or totals above 29 errors or 13 warnings. See the [verification guide](../docs/verification.md).

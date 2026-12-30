@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import time
+from bisect import bisect_left
 from datetime import date, timedelta
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -84,12 +85,14 @@ def classify_history_readiness(
         )
 
     available: List[InstrumentRange] = []
+    coverage_tolerance = 3 if get_symbol_asset_class(symbol) == "crypto" else 7
     for range_value in RANGE_ORDER:
         start = end - timedelta(days=RANGE_DAYS[range_value])
-        range_points = [(d, close) for d, close in valid if d >= start]
-        coverage_tolerance = 3 if get_symbol_asset_class(symbol) == "crypto" else 7
-        covers_range = bool(range_points) and range_points[0][0] <= start + timedelta(days=coverage_tolerance)
-        if covers_range and len(range_points) >= RANGE_MINIMUM_POINTS[range_value]:
+        # Valid points are sorted by date and have strictly positive closes.
+        first = bisect_left(valid, (start, 0.0))
+        if len(valid) - first < RANGE_MINIMUM_POINTS[range_value]:
+            continue
+        if valid[first][0] <= start + timedelta(days=coverage_tolerance):
             available.append(range_value)
 
     available.append(InstrumentRange.max_range)

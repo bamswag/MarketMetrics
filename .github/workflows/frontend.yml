@@ -1,0 +1,56 @@
+name: Frontend validation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      - run: npm run test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+
+      - name: Report lint against the existing baseline
+        if: always()
+        run: |
+          status=0
+          npm run lint -- --format json --output-file "$RUNNER_TEMP/eslint.json" || status=$?
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
+          node --input-type=module <<'JS'
+          import { readFileSync, appendFileSync } from 'node:fs'
+          const results = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/eslint.json', 'utf8'))
+          const count = key => results.reduce((total, file) => total + file[key], 0)
+          const errors = count('errorCount')
+          const warnings = count('warningCount')
+          for (const file of results) {
+            for (const issue of file.messages) {
+              console.log(file.filePath, issue.line, issue.column, issue.ruleId, issue.message)
+            }
+          }
+          const summary = `ESLint found ${errors} errors and ${warnings} warnings. Baseline is 29 errors and 13 warnings.`
+          console.log(summary)
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n')
+          if (count('fatalErrorCount') || errors > 29 || warnings > 13) process.exitCode = 1
+          JS

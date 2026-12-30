@@ -15,7 +15,7 @@ from app.schemas.instruments import (
     SimilarInstrumentsResponse,
 )
 from app.services.price_history import (
-    get_daily_bar_series_cached,
+    get_daily_bar_history_cached,
     get_earliest_available_close_date_cached,
 )
 from app.services.search import (
@@ -30,7 +30,7 @@ from app.services.search import (
     resolve_company_name,
 )
 from app.services.quotes import get_public_quotes_cached, get_quote_cached
-from app.services.chart_readiness import classify_history_readiness, get_chart_readiness_batch
+from app.services.chart_readiness import get_chart_readiness_batch
 
 
 RANGE_WINDOWS_DAYS = {
@@ -484,7 +484,7 @@ async def get_instrument_detail(
 
     try:
         complete_history = await asyncio.wait_for(
-            get_daily_bar_series_cached(
+            get_daily_bar_history_cached(
                 canonical_symbol,
                 start=earliest_available_date,
                 end=end_date,
@@ -498,31 +498,17 @@ async def get_instrument_detail(
     except AlpacaMarketDataError:
         raise
 
-    valid_history = [
-        row for row in complete_history
-        if row.get("date") is not None
-        and row.get("close") is not None
-        and float(row["close"]) > 0
-    ]
-    if not valid_history:
+    if not complete_history.valid_rows:
         raise ValueError("No historical price data is available for that instrument.")
 
-    readiness = classify_history_readiness(
-        canonical_symbol,
-        [(row["date"], float(row["close"])) for row in valid_history],
-        end_date=end_date,
-    )
+    readiness = complete_history.readiness
     if not readiness.chartReady:
         raise ValueError(readiness.unavailableReason or "Not enough historical price data is available for that instrument.")
 
     available_ranges = readiness.availableRanges
     effective_range = resolve_effective_range(selected_range, available_ranges)
     effective_start_date, effective_end_date = resolve_history_window(effective_range)
-    historical_series = [
-        row for row in valid_history
-        if (effective_start_date is None or row["date"] >= effective_start_date)
-        and row["date"] <= effective_end_date
-    ]
+    historical_series = complete_history.window(effective_start_date, effective_end_date)
     closes = [float(row["close"]) for row in historical_series]
     if len(closes) < 2:
         raise ValueError("Not enough historical price data is available for the selected range.")

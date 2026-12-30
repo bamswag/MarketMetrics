@@ -177,7 +177,7 @@ Pushes to `main` run validation only. To deploy the latest remote `main` to OVH,
 gh workflow run deploy-production.yml --repo bamswag/MarketMetrics --ref main
 ```
 
-Follow the run in GitHub Actions. After the frontend tests, production build and backend tests pass, the workflow runs `scripts/deploy_ovh.sh` on the VPS and checks public health.
+Follow the [production workflow](.github/workflows/deploy-production.yml) in GitHub Actions. It runs Vitest, the frontend build and backend tests. On manual dispatch from `main`, the deploy job requires successful validation, production environment access, a clean VPS checkout and a matching commit SHA. It then runs `scripts/deploy_ovh.sh` and checks public health. Verify `database: true` in the response because HTTP 200 alone can also indicate degraded health.
 
 Configure a protected GitHub environment named `production` and add these environment secrets:
 
@@ -214,6 +214,8 @@ Namecheap DNS points the domain to the OVH VPS:
 Brevo DKIM and domain-verification records must remain in place.
 
 `Caddyfile` declares both `marketmetrics.dev` and `www.marketmetrics.dev`. Caddy obtains and renews TLS certificates automatically, adds security headers and proxies requests to `app:8000`.
+
+When releasing Caddyfile changes, explicitly reload or recreate Caddy and verify the active rules. The deployment script starts Compose services but does not explicitly reload the mounted file. See [V-12](docs/verification.md#v-12-mm-08-f1-caddy-access-logs).
 
 Useful checks:
 
@@ -370,7 +372,7 @@ Common failure categories:
 - **OAuth callback fails:** verify the exact Google redirect URI and production base URL.
 - **Email is not sent:** verify the Brevo key, sender address and DNS records.
 - **Market data fails:** verify Alpaca credentials, feed and provider status.
-- **Forecast route fails:** verify that the active model artifacts exist inside the application image.
+- **Forecast route fails** — Check the app logs and active model artifacts in `PREDICTION_MODEL_DIR`. HTTP 503 can indicate missing artifacts or an unavailable worker. Each API process starts its own forecast worker inside the app container on demand. After a worker crash, the next request can start a replacement. Public `/health` checks database connectivity only.
 
 ## 13. Security and Operational Limitations
 
@@ -386,6 +388,7 @@ The deployment is appropriate for a final-year project, but it is not a highly a
 - API rate limiting is not implemented.
 - In-memory caches are local to the single application process.
 - Alert evaluation depends on active WebSocket sessions.
+- Allow memory for both the API and the forecast worker. [V-09](docs/verification.md#v-09-mm-06-f1-forecast-worker) measured separate local peaks of 87.2 MiB and 220.0 MiB with the deployed model. Shared pages can overlap. Each additional API process can start another worker.
 - Runtime-generated forecast artifacts are not stored in a dedicated persistent artifact store.
 
 ## 14. Production Checklist

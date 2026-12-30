@@ -31,7 +31,7 @@ Live site: **https://marketmetrics.dev**
 
 **Backend**
 
-- Python 3.9+
+- Python 3.12 (production and CI)
 - FastAPI
 - SQLAlchemy + Alembic
 - Pydantic v2
@@ -47,7 +47,7 @@ Live site: **https://marketmetrics.dev**
 
 **Frontend**
 
-- Node.js 18+
+- Node.js 24 for local frontend checks, Node.js 22 for production builds
 - React 19 + TypeScript
 - Vite 8
 - React Router 7
@@ -120,6 +120,7 @@ The production services are managed by Docker Compose. Only Caddy publishes host
 **Forecasting**
 - Short-term Random Forest model trained on historical daily bars and engineered features.
 - Forecast artifacts must be trained and present in `PREDICTION_MODEL_DIR` before the forecast route works.
+- Each API process starts one [forecast worker](app/forecasting/worker.py) on the first forecast request. The worker loads and caches models and runs inference. The API fetches market data and admits one forecast at a time. A concurrent request receives HTTP 429 with `Retry-After: 2`. Cancellation can leave the slot occupied until inference finishes.
 - ML dependencies (pandas, scikit-learn, joblib) are lazy-loaded so normal traffic is not affected.
 - Outputs are analytical estimates, not financial predictions.
 
@@ -221,7 +222,7 @@ artifacts/           Generated forecast model artifacts
 
 ## Running Locally
 
-**Prerequisites:** Python 3.9+, Node.js 18+, npm.
+Use Python 3.12, Node.js 24 and npm for local development and tests.
 
 ### Backend
 
@@ -273,7 +274,7 @@ If `frontend/dist` exists, FastAPI also serves the built React app and handles f
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -292,15 +293,16 @@ The remote origin must permit the local Vite origin through `ADDITIONAL_FRONTEND
 
 ## Running Tests
 
-The backend test suite currently has 99 passing tests. Run it with:
+From the repository root, use a disposable SQLite database and a test-only secret. These commands use a fresh temporary directory on macOS or Linux.
 
 ```bash
-python -m unittest discover -s tests -v
+test_dir=$(mktemp -d)
+APP_ENV=testing DATABASE_URL="sqlite:///$test_dir/tests.db" JWT_SECRET=local-test-secret-not-for-production LOKY_MAX_CPU_COUNT=2 python -m unittest discover -s tests -v
 ```
 
 Tests cover: auth (registration, login, session versioning, email verification, password reset, Google OAuth), alerts, watchlists, simulations, long-term projections, forecasting, instruments, movers, search and WebSocket behaviour.
 
-There is currently no automated frontend test suite. Frontend testing is future work.
+From `frontend/`, run `npm ci` and `npm run test` for chart and calculation tests. Install Chromium with `npx playwright install chromium` and run `npm run test:browser` for mocked browser flows. See the [frontend guide](frontend/README.md#testing), [verification evidence](docs/verification.md) and [project workflow](docs/feature-development-workflow.md).
 
 ---
 
@@ -390,14 +392,14 @@ Search, movers grouping, quote eligibility, and asset-class handling all depend 
 | DELETE | `/watchlist/{symbol}` | Yes | Remove from watchlist |
 | GET | `/alerts` | Yes | User alerts |
 | POST | `/alerts` | Yes | Create alert |
-| DELETE | `/alerts/bulk` | Yes | Bulk alert actions |
-| POST | `/simulate` | Yes | Run simulation |
+| POST | `/alerts/bulk` | Yes | Bulk alert actions |
+| POST | `/simulate` | Public* | Run simulation |
 | GET | `/simulate/history` | Yes | Projection history |
 | POST | `/predict/forecast` | Public* | Short-term forecast |
 | POST | `/project/long-term` | Public* | Long-term projection |
 | WS | `/ws/quotes/{symbol}` | Yes | Real-time quote stream |
 
-*Backend routes are public; current frontend helpers still require a token.
+\* Guests can run all three calculations without credentials. Invalid credentials fail authentication. Only signed-in projections save to history. Reading, editing or deleting history requires sign-in.
 
 ---
 
@@ -412,7 +414,7 @@ Production summary:
 - PostgreSQL 18 runs as a private Compose service with a persistent named volume.
 - Alembic manages the production schema.
 - Alpaca, Brevo and Google OAuth remain external integrations.
-- Pushes to `main` run CI. See [DEPLOYMENT.md](DEPLOYMENT.md) for the command to deploy to OVH on demand.
+- The [frontend workflow](.github/workflows/frontend.yml) validates pull requests and pushes to `main`. The [production workflow](.github/workflows/deploy-production.yml) validates pushes to `main` and deploys only after manual dispatch on `main` and successful validation. See the [deployment guide](DEPLOYMENT.md#deploy-from-your-computer).
 - The former Render services are not in the production request path.
 - The former Neon database is retained only temporarily as migration rollback.
 
@@ -428,7 +430,7 @@ These caches are not distributed — if multiple backend instances were running 
 
 ## Known Limitations
 
-- **Limited frontend automated coverage.** Vitest covers the shared chart utilities, but component and end-to-end coverage should still be expanded.
+- **Limited frontend automated coverage.** Vitest covers chart and calculation utilities. Browser tests use mocked responses in Chromium. Real devices, other engines and database isolation require separate checks.
 - **No API rate limiting.** All endpoints are currently unthrottled. Routes like `/auth/register`, `/auth/login`, and `/project/long-term` should have rate limits before the app is opened to heavy public traffic.
 - **Single market data provider.** All market data comes from Alpaca. If Alpaca is unavailable or a symbol is unsupported, those features fail.
 - **In-memory caches are not distributed.** Caches are per-process. A second backend instance would start with cold caches.
@@ -446,12 +448,11 @@ These caches are not distributed — if multiple backend instances were running 
 ## Future Improvements
 
 - Add API rate limiting (e.g. `slowapi`) on registration, login, forecast, and projection routes.
-- Build a frontend test suite (React Testing Library or Playwright for key user flows).
-- Set up CI/CD with GitHub Actions for lint, test, and deploy automation.
+- Extend frontend coverage to more components and browser flows.
+- Reduce existing lint findings and tighten the CI baseline.
 - Automate encrypted PostgreSQL backups to storage outside the VPS and test restores regularly.
 - Add database monitoring and, if the project grows, a managed database or PostgreSQL replica.
 - Persist runtime-generated forecast artifacts to object storage so they survive container replacement.
 - Add cross-user isolation tests to the backend suite.
-- Enable logged-out access to forecast and projection routes in the frontend (with rate limiting in place first).
 - Extend simulation modelling to include basic cost assumptions (transaction fees, simple tax treatment).
 - Add more alert condition types (e.g. volume-based, moving average cross).

@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import time
+from bisect import bisect_left, bisect_right
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import date
+from functools import cached_property
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.integrations.alpaca.market_data import (
@@ -11,6 +14,8 @@ from app.integrations.alpaca.market_data import (
     fetch_earliest_daily_bar_date as fetch_alpaca_earliest_daily_bar_date,
     fetch_daily_close_series as fetch_alpaca_daily_close_series,
 )
+from app.schemas.instruments import ChartReadinessMetadata
+from app.services.chart_readiness import classify_history_readiness
 from app.services.search import get_symbol_asset_class
 
 HistoryCacheKey = Tuple[str, str, Optional[str], Optional[str]]
@@ -43,9 +48,54 @@ def _evict_entry(cache, locks, key):
         locks.pop(key, None)
 
 
+@dataclass(frozen=True)
+class DailyBarHistory:
+    """Keep derived chart data tied to the exact bars and expiry of this fetch."""
+
+    symbol: str
+    end: Optional[date]
+    rows: List[Dict[str, Any]]
+
+    @cached_property
+    def valid_rows(self) -> List[Dict[str, Any]]:
+        return [
+            row for row in self.rows
+            if row.get("date") is not None
+            and row.get("close") is not None
+            and float(row["close"]) > 0
+        ]
+
+    @cached_property
+    def readiness(self) -> ChartReadinessMetadata:
+        return classify_history_readiness(
+            self.symbol,
+            ((row["date"], float(row["close"])) for row in self.valid_rows),
+            end_date=self.end,
+        )
+
+    @cached_property
+    def ordered_dates(self) -> Optional[List[date]]:
+        dates = [row["date"] for row in self.valid_rows]
+        if any(dates[i - 1] > dates[i] for i in range(1, len(dates))):
+            return None
+        return dates
+
+    def window(self, start: Optional[date], end: date) -> List[Dict[str, Any]]:
+        rows = self.valid_rows
+        dates = self.ordered_dates
+        if dates is None:
+            # Preserve provider order and duplicate candles even for unordered data.
+            return [
+                row for row in rows
+                if (start is None or row["date"] >= start) and row["date"] <= end
+            ]
+        first = 0 if start is None else bisect_left(dates, start)
+        return rows[first:bisect_right(dates, end)]
+
+
 _history_cache: Dict[HistoryCacheKey, Tuple[float, List[Tuple[date, float]]]] = {}
 _history_locks: Dict[HistoryCacheKey, _RefreshLock] = {}
-_bar_history_cache: Dict[HistoryCacheKey, Tuple[float, List[Dict[str, Any]]]] = {}
+_bar_history_cache: Dict[HistoryCacheKey, Tuple[float, DailyBarHistory]] = {}
 _bar_history_locks: Dict[HistoryCacheKey, _RefreshLock] = {}
 _earliest_date_cache: Dict[EarliestDateCacheKey, Tuple[float, date]] = {}
 _earliest_date_locks: Dict[EarliestDateCacheKey, _RefreshLock] = {}
@@ -212,6 +262,19 @@ async def get_daily_bar_series_cached(
     end: Optional[date] = None,
     min_ttl_seconds: int = 300,
 ) -> List[Dict[str, Any]]:
+    history = await get_daily_bar_history_cached(
+        symbol, start=start, end=end, min_ttl_seconds=min_ttl_seconds,
+    )
+    return [dict(row) for row in history.rows]
+
+
+async def get_daily_bar_history_cached(
+    symbol: str,
+    *,
+    start: Optional[date] = None,
+    end: Optional[date] = None,
+    min_ttl_seconds: int = 300,
+) -> DailyBarHistory:
     now = time.time()
     asset_class = get_symbol_asset_class(symbol)
     key = _history_cache_key(symbol, asset_class, start, end)
@@ -219,24 +282,25 @@ async def get_daily_bar_series_cached(
     if key in _bar_history_cache:
         cached_at, payload = _bar_history_cache[key]
         if now - cached_at < min_ttl_seconds:
-            return [dict(row) for row in payload]
+            return payload
 
     async with _refresh_lock(_bar_history_locks, key):
         now = time.time()
         if key in _bar_history_cache:
             cached_at, payload = _bar_history_cache[key]
             if now - cached_at < min_ttl_seconds:
-                return [dict(row) for row in payload]
+                return payload
 
-        payload = await fetch_daily_bar_rows(
+        rows = await fetch_daily_bar_rows(
             symbol,
             start=start,
             end=end,
             asset_class=asset_class,
         )
+        payload = DailyBarHistory(symbol, end, rows)
         _bar_history_cache[key] = (time.time(), payload)
         _evict_stale_and_overflow_bars()
-        return [dict(row) for row in payload]
+        return payload
 
 
 async def get_earliest_available_close_date_cached(

@@ -1,10 +1,14 @@
+import asyncio
+import unittest
+from contextlib import ExitStack
 from datetime import date, timedelta
 from unittest.mock import AsyncMock, patch
 
 from app.integrations.alpaca.client import AlpacaMarketDataError
 from app.schemas.instruments import ChartReadinessMetadata, InstrumentRange
 from app.schemas.quotes import PublicQuoteOut
-from app.services.instruments import resolve_history_window
+from app.services import price_history
+from app.services.instruments import get_instrument_detail, resolve_history_window
 
 try:
     from test_auth import BaseAPITestCase
@@ -67,17 +71,22 @@ def _ready_metadata(symbols: list[str]) -> dict[str, ChartReadinessMetadata]:
 
 
 class InstrumentRouteTests(BaseAPITestCase):
+    def setUp(self):
+        super().setUp()
+        price_history._bar_history_cache.clear()
+        self.addCleanup(price_history._bar_history_cache.clear)
+
     @patch("app.services.chart_readiness.get_symbol_metadata")
     @patch("app.services.instruments.resolve_company_name")
     @patch("app.services.instruments.get_earliest_available_close_date_cached", new_callable=AsyncMock)
-    @patch("app.services.instruments.get_daily_bar_series_cached", new_callable=AsyncMock)
+    @patch("app.services.price_history.fetch_daily_bar_rows", new_callable=AsyncMock)
     @patch("app.services.instruments.get_quote_cached", new_callable=AsyncMock)
     @patch("app.services.instruments.get_symbol_metadata")
     def test_instrument_detail_returns_chart_ready_payload(
         self,
         mock_get_symbol_metadata,
         mock_get_quote_cached,
-        mock_get_daily_bar_series_cached,
+        mock_fetch_daily_bar_rows,
         mock_get_earliest_available_close_date_cached,
         mock_resolve_company_name,
         mock_readiness_metadata,
@@ -116,7 +125,7 @@ class InstrumentRouteTests(BaseAPITestCase):
             spacing_days=2,
             start_close=189.4,
         )
-        mock_get_daily_bar_series_cached.side_effect = (
+        mock_fetch_daily_bar_rows.side_effect = (
             lambda *args, **kwargs: [
                 row
                 for row in historical_series
@@ -146,23 +155,23 @@ class InstrumentRouteTests(BaseAPITestCase):
         self.assertEqual(payload["historicalSeries"][0]["high"], payload["historicalSeries"][0]["close"] + 2)
         self.assertEqual(payload["historicalSeries"][0]["low"], payload["historicalSeries"][0]["close"] - 2)
         self.assertEqual(payload["historicalSeries"][0]["volume"], 1_000_000)
-        mock_get_daily_bar_series_cached.assert_awaited_once()
+        mock_fetch_daily_bar_rows.assert_awaited_once()
         self.assertEqual(
-            mock_get_daily_bar_series_cached.await_args.kwargs["start"],
+            mock_fetch_daily_bar_rows.await_args.kwargs["start"],
             earliest,
         )
 
     @patch("app.services.chart_readiness.get_symbol_metadata")
     @patch("app.services.instruments.resolve_company_name")
     @patch("app.services.instruments.get_earliest_available_close_date_cached", new_callable=AsyncMock)
-    @patch("app.services.instruments.get_daily_bar_series_cached", new_callable=AsyncMock)
+    @patch("app.services.price_history.fetch_daily_bar_rows", new_callable=AsyncMock)
     @patch("app.services.instruments.get_quote_cached", new_callable=AsyncMock)
     @patch("app.services.instruments.get_symbol_metadata")
     def test_selected_range_summary_is_distinct_from_daily_quote_and_ohlc_high(
         self,
         mock_get_symbol_metadata,
         mock_get_quote_cached,
-        mock_get_daily_bar_series_cached,
+        mock_fetch_daily_bar_rows,
         mock_get_earliest_available_close_date_cached,
         mock_resolve_company_name,
         mock_readiness_metadata,
@@ -190,7 +199,7 @@ class InstrumentRouteTests(BaseAPITestCase):
         mock_readiness_metadata.return_value = mock_get_symbol_metadata.return_value
         mock_resolve_company_name.return_value = "Verizon Communications Inc."
         mock_get_earliest_available_close_date_cached.return_value = earliest
-        mock_get_daily_bar_series_cached.return_value = rows
+        mock_fetch_daily_bar_rows.return_value = rows
         mock_get_quote_cached.return_value = {
             "symbol": "VZ",
             "price": 41.65,
@@ -212,14 +221,14 @@ class InstrumentRouteTests(BaseAPITestCase):
 
     @patch("app.services.instruments.resolve_company_name")
     @patch("app.services.instruments.get_earliest_available_close_date_cached", new_callable=AsyncMock)
-    @patch("app.services.instruments.get_daily_bar_series_cached", new_callable=AsyncMock)
+    @patch("app.services.price_history.fetch_daily_bar_rows", new_callable=AsyncMock)
     @patch("app.services.instruments.get_quote_cached", new_callable=AsyncMock)
     @patch("app.services.instruments.get_symbol_metadata")
     def test_instrument_detail_supports_max_range_and_disables_unavailable_ranges(
         self,
         mock_get_symbol_metadata,
         mock_get_quote_cached,
-        mock_get_daily_bar_series_cached,
+        mock_fetch_daily_bar_rows,
         mock_get_earliest_available_close_date_cached,
         mock_resolve_company_name,
     ):
@@ -243,7 +252,7 @@ class InstrumentRouteTests(BaseAPITestCase):
             "latestTradingDay": "2026-04-17",
             "source": "alpaca",
         }
-        mock_get_daily_bar_series_cached.return_value = _history_series(
+        mock_fetch_daily_bar_rows.return_value = _history_series(
             start=earliest,
             end=today,
             spacing_days=2,
@@ -264,14 +273,14 @@ class InstrumentRouteTests(BaseAPITestCase):
 
     @patch("app.services.instruments.resolve_company_name")
     @patch("app.services.instruments.get_earliest_available_close_date_cached", new_callable=AsyncMock)
-    @patch("app.services.instruments.get_daily_bar_series_cached", new_callable=AsyncMock)
+    @patch("app.services.price_history.fetch_daily_bar_rows", new_callable=AsyncMock)
     @patch("app.services.instruments.get_quote_cached", new_callable=AsyncMock)
     @patch("app.services.instruments.get_symbol_metadata")
     def test_instrument_detail_accepts_direct_max_query_value(
         self,
         mock_get_symbol_metadata,
         mock_get_quote_cached,
-        mock_get_daily_bar_series_cached,
+        mock_fetch_daily_bar_rows,
         mock_get_earliest_available_close_date_cached,
         mock_resolve_company_name,
     ):
@@ -294,7 +303,7 @@ class InstrumentRouteTests(BaseAPITestCase):
             "latestTradingDay": "2026-04-16",
             "source": "alpaca",
         }
-        mock_get_daily_bar_series_cached.return_value = _history_series(
+        mock_fetch_daily_bar_rows.return_value = _history_series(
             start=earliest,
             end=today,
             spacing_days=5,
@@ -348,14 +357,14 @@ class InstrumentRouteTests(BaseAPITestCase):
         )
 
     @patch("app.services.instruments.get_earliest_available_close_date_cached", new_callable=AsyncMock)
-    @patch("app.services.instruments.get_daily_bar_series_cached", new_callable=AsyncMock)
+    @patch("app.services.price_history.fetch_daily_bar_rows", new_callable=AsyncMock)
     @patch("app.services.instruments.get_quote_cached", new_callable=AsyncMock)
     @patch("app.services.instruments.get_symbol_metadata")
     def test_instrument_detail_returns_400_for_missing_history(
         self,
         mock_get_symbol_metadata,
         mock_get_quote_cached,
-        mock_get_daily_bar_series_cached,
+        mock_fetch_daily_bar_rows,
         mock_get_earliest_available_close_date_cached,
     ):
         token = self.register_and_login(email="missing-history@example.com")
@@ -374,7 +383,7 @@ class InstrumentRouteTests(BaseAPITestCase):
             "latestTradingDay": "2026-04-06",
             "source": "alpaca",
         }
-        mock_get_daily_bar_series_cached.side_effect = AlpacaMarketDataError(
+        mock_fetch_daily_bar_rows.side_effect = AlpacaMarketDataError(
             "No historical bar data is available for that symbol."
         )
 
@@ -388,14 +397,14 @@ class InstrumentRouteTests(BaseAPITestCase):
 
     @patch("app.services.instruments.resolve_company_name")
     @patch("app.services.instruments.get_earliest_available_close_date_cached", new_callable=AsyncMock)
-    @patch("app.services.instruments.get_daily_bar_series_cached", new_callable=AsyncMock)
+    @patch("app.services.price_history.fetch_daily_bar_rows", new_callable=AsyncMock)
     @patch("app.services.instruments.get_quote_cached", new_callable=AsyncMock)
     @patch("app.services.instruments.get_symbol_metadata")
     def test_instrument_detail_is_available_without_authentication(
         self,
         mock_get_symbol_metadata,
         mock_get_quote_cached,
-        mock_get_daily_bar_series_cached,
+        mock_fetch_daily_bar_rows,
         mock_get_earliest_available_close_date_cached,
         mock_resolve_company_name,
     ):
@@ -415,7 +424,7 @@ class InstrumentRouteTests(BaseAPITestCase):
             "latestTradingDay": "2026-04-06",
             "source": "alpaca",
         }
-        mock_get_daily_bar_series_cached.return_value = [
+        mock_fetch_daily_bar_rows.return_value = [
             _bar(date(2025, 1, 10), 189.4),
             _bar(date(2025, 12, 10), 198.5),
             _bar(date(2026, 2, 2), 201.0),
@@ -432,14 +441,14 @@ class InstrumentRouteTests(BaseAPITestCase):
 
     @patch("app.services.instruments.resolve_company_name")
     @patch("app.services.instruments.get_earliest_available_close_date_cached", new_callable=AsyncMock)
-    @patch("app.services.instruments.get_daily_bar_series_cached", new_callable=AsyncMock)
+    @patch("app.services.price_history.fetch_daily_bar_rows", new_callable=AsyncMock)
     @patch("app.services.instruments.get_quote_cached", new_callable=AsyncMock)
     @patch("app.services.instruments.get_symbol_metadata")
     def test_crypto_instrument_detail_supports_slash_symbol_paths(
         self,
         mock_get_symbol_metadata,
         mock_get_quote_cached,
-        mock_get_daily_bar_series_cached,
+        mock_fetch_daily_bar_rows,
         mock_get_earliest_available_close_date_cached,
         mock_resolve_company_name,
     ):
@@ -462,7 +471,7 @@ class InstrumentRouteTests(BaseAPITestCase):
             "latestTradingDay": "2026-04-06",
             "source": "alpaca",
         }
-        mock_get_daily_bar_series_cached.return_value = _history_series(
+        mock_fetch_daily_bar_rows.return_value = _history_series(
             start=earliest,
             end=today,
             spacing_days=1,
@@ -692,6 +701,81 @@ class InstrumentRouteTests(BaseAPITestCase):
         self.assertTrue(
             all(item["similarityReason"] != "Same exchange" for item in payload["results"])
         )
+
+
+class InstrumentHistoryTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        price_history._bar_history_cache.clear()
+        self.addCleanup(price_history._bar_history_cache.clear)
+        self.today = date.today()
+        self.earliest = self.today - timedelta(days=400)
+        metadata = {"symbol": "AAPL", "name": "Apple", "tradable": True}
+        mocks = ExitStack()
+        self.addCleanup(mocks.close)
+        for target, value in (
+            ("app.services.instruments.get_symbol_metadata", metadata),
+            ("app.services.chart_readiness.get_symbol_metadata", metadata),
+            ("app.services.instruments.resolve_company_name", "Apple"),
+            ("app.services.instruments.get_quote_cached", {"price": 200.0}),
+            ("app.services.instruments.get_earliest_available_close_date_cached", self.earliest),
+        ):
+            mocks.enter_context(patch(target, return_value=value))
+        self.fetch = mocks.enter_context(patch.object(price_history, "fetch_daily_bar_rows"))
+
+    async def test_concurrent_ranges_reuse_full_history_until_refresh(self):
+        rows = _history_series(start=self.earliest, end=self.today, spacing_days=1)
+        rows[0]["close"] = 0
+        rows.insert(-1, _bar(self.today - timedelta(days=1), 80.0))
+        self.fetch.return_value = rows
+        with patch.object(
+            price_history, "classify_history_readiness", wraps=price_history.classify_history_readiness
+        ) as classify:
+            month, full = await asyncio.gather(
+                get_instrument_detail("AAPL", InstrumentRange.one_month),
+                get_instrument_detail("AAPL", InstrumentRange.max_range),
+            )
+            self.fetch.assert_awaited_once()
+            classify.assert_called_once()
+            self.assertEqual(month.historyPointCount, 400)
+            self.assertEqual(month.historyStart, (self.earliest + timedelta(days=1)).isoformat())
+            self.assertEqual(month.earliestAvailableDate, self.earliest)
+            self.assertEqual(month.historyEnd, self.today.isoformat())
+            self.assertEqual(month.historicalSeries, full.historicalSeries[-32:])
+            self.assertEqual(month.rangeSummary.pointCount, 32)
+            self.assertEqual(month.rangeSummary.lowClose, 80.0)
+            self.assertEqual(month.historicalSeries[-2].low, 78.0)
+            self.assertEqual(full.rangeSummary.pointCount, 401)
+
+            month.availableRanges.clear()
+            month.historicalSeries[0].close = 0
+            again = await get_instrument_detail("AAPL", InstrumentRange.one_month)
+            self.assertEqual(again.availableRanges, full.availableRanges)
+            self.assertEqual(again.historicalSeries, full.historicalSeries[-32:])
+            classify.assert_called_once()
+
+            key, (cached_at, snapshot) = next(iter(price_history._bar_history_cache.items()))
+            price_history._bar_history_cache[key] = (cached_at - 301, snapshot)
+            self.fetch.side_effect = AlpacaMarketDataError("Unavailable")
+            with self.assertRaises(AlpacaMarketDataError):
+                await get_instrument_detail("AAPL", InstrumentRange.one_month)
+            self.fetch.side_effect = None
+            self.fetch.return_value = rows[-6:]
+            refreshed = await get_instrument_detail("AAPL", InstrumentRange.one_month)
+            self.assertEqual(refreshed.historyPointCount, 5)
+            self.assertEqual(refreshed.range, InstrumentRange.one_week)
+            self.assertEqual(classify.call_count, 2)
+            self.assertEqual(self.fetch.await_count, 3)
+
+    async def test_unordered_rows_keep_provider_order_and_inclusive_boundaries(self):
+        rows = _history_series(start=self.earliest, end=self.today, spacing_days=1)
+        rows.reverse()
+        self.fetch.return_value = rows
+        month = await get_instrument_detail("AAPL", InstrumentRange.one_month)
+        self.assertEqual(month.rangeSummary.pointCount, 31)
+        self.assertEqual(month.rangeSummary.rangeStart, self.today.isoformat())
+        self.assertEqual(month.rangeSummary.rangeEnd, (self.today - timedelta(days=30)).isoformat())
+        self.assertEqual(month.rangeSummary.firstClose, rows[0]["close"])
+        self.assertEqual(month.rangeSummary.latestClose, rows[30]["close"])
 
 
 class InstrumentServiceTests(BaseAPITestCase):
