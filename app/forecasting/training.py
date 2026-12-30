@@ -138,7 +138,7 @@ async def _fetch_symbol_histories(
     if not histories:
         first_error = next(iter(failures.values()), None)
         if first_error:
-            raise PredictionModelError(str(first_error))
+            raise PredictionModelError("Unable to load historical market data. Please try again.") from first_error
         raise PredictionModelError("No historical data could be fetched for the training universe.")
 
     return histories
@@ -1301,7 +1301,7 @@ async def predict_forecast(request: PredictionRequest) -> PredictionResponse:
     except AlpacaMarketDataError:
         raise
     except Exception as exc:
-        raise PredictionModelError(str(exc))
+        raise PredictionModelError("Unable to load historical market data. Please try again.") from exc
 
     forecast_dates = await _forecast_dates(symbol_rows[-1]["date"], request.horizonDays)
     result, metadata, feature_importances, interval_calibration = await run_forecast_job(

@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import List, Optional
 from uuid import uuid4
 
-from fastapi import HTTPException
+from app.core.errors import PublicHTTPException
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -103,7 +103,7 @@ def list_users(
 def get_user_by_id_admin(db: Session, user_id: str) -> UserDB:
     user = db.query(UserDB).filter(UserDB.userID == user_id).first()
     if not user:
-        raise HTTPException(status_code=404, detail="User not found.")
+        raise PublicHTTPException(status_code=404, detail="User not found.")
     return user
 
 
@@ -118,7 +118,7 @@ def update_user_admin(
     if payload.displayName is not None:
         stripped = payload.displayName.strip()
         if not stripped:
-            raise HTTPException(status_code=400, detail="Display name cannot be empty.")
+            raise PublicHTTPException(status_code=400, detail="Display name cannot be empty.")
         if stripped != user.displayName:
             user.displayName = stripped
             changes.append("displayName")

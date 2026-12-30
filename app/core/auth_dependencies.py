@@ -1,6 +1,7 @@
 from typing import Optional
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, Request, status
+from app.core.errors import PublicHTTPException
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
@@ -21,20 +22,20 @@ def get_current_user(
         user_id: Optional[str] = payload.get("sub")
         session_version = payload.get("sv")
         if not user_id or session_version is None:
-            raise HTTPException(status_code=401, detail="Invalid token")
+            raise PublicHTTPException(status_code=401, detail="Invalid token")
 
         user = get_user_by_id(db, user_id)
         if user is None:
-            raise HTTPException(status_code=401, detail="User not found")
+            raise PublicHTTPException(status_code=401, detail="User not found")
         if not user.isActive:
-            raise HTTPException(status_code=403, detail="Account is unavailable")
+            raise PublicHTTPException(status_code=403, detail="Account is unavailable")
         if int(user.sessionVersion or 1) != int(session_version):
-            raise HTTPException(status_code=401, detail="Session expired")
+            raise PublicHTTPException(status_code=401, detail="Session expired")
 
         return user
 
     except ValueError:
-        raise HTTPException(
+        raise PublicHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token",
         )
@@ -50,5 +51,5 @@ def get_optional_current_user(
     if not authorization:
         return None
     if len(authorization) != 1 or not token:
-        raise HTTPException(status_code=401, detail="Invalid token")
+        raise PublicHTTPException(status_code=401, detail="Invalid token")
     return get_current_user(token=token, db=db)

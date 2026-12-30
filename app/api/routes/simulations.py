@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
+from app.core.errors import PublicHTTPException
 from sqlalchemy.orm import Session
 
 from app.core.auth_dependencies import get_current_user, get_optional_current_user
@@ -48,7 +49,7 @@ def delete_simulation_history_entry(
 ):
     deleted = delete_simulation_history_item(db, simulation_id, user.userID)
     if not deleted:
-        raise HTTPException(status_code=404, detail="Simulation history entry not found")
+        raise PublicHTTPException(status_code=404, detail="Simulation history entry not found")
 
 
 @router.patch("/history/{simulation_id}", response_model=SimulationHistoryOut)
@@ -60,5 +61,5 @@ def patch_simulation_history_notes(
 ):
     record = update_simulation_history_notes(db, simulation_id, user.userID, payload.notes)
     if record is None:
-        raise HTTPException(status_code=404, detail="Simulation history entry not found")
+        raise PublicHTTPException(status_code=404, detail="Simulation history entry not found")
     return record

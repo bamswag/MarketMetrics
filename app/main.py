@@ -2,16 +2,25 @@ import logging
 import os
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
 from app.api.routes import alerts, forecasts, growth_projections, health, instruments, movers, quotes, search
 from app.api.routes import simulations, watchlists, websocket_quotes
 from app.api.routes.admin import router as admin_router
 from app.api.routes.auth import router as auth_router
 from app.core.config import settings
-from app.core.database import database_runtime_summary
+from app.core.errors import (
+    PublicHTTPException,
+    SafeErrorMiddleware,
+    protect_server_logs,
+    safe_http_error,
+    validation_error,
+)
 from app.forecasting.worker import shutdown_forecast_worker
 from app.integrations.alpaca import market_data as alpaca_market_data
 from app.services import email
@@ -22,6 +31,7 @@ logging.basicConfig(
 )
 
 logger = logging.getLogger(__name__)
+protect_server_logs()
 
 app = FastAPI(title="Market Metrics API")
 
@@ -32,10 +42,13 @@ def _resolve_frontend_file(static_root: Path, requested_path: str):
     try:
         requested_file.relative_to(resolved_root)
     except ValueError:
-        raise HTTPException(status_code=404, detail="Not found")
+        raise PublicHTTPException(status_code=404, detail="Not found")
     return requested_file if requested_file.is_file() else None
 
 
+app.add_exception_handler(RequestValidationError, validation_error)
+app.add_exception_handler(StarletteHTTPException, safe_http_error)
+app.add_middleware(SafeErrorMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_frontend_origins,
@@ -91,23 +104,9 @@ else:
         return {"message": "MarketMetrics API is running. Visit /docs"}
 
 
-@app.exception_handler(Exception)
-async def unhandled_exception_handler(request: Request, exc: Exception):
-    logger.exception(
-        "Unhandled server error while processing %s %s",
-        request.method,
-        request.url.path,
-        exc_info=exc,
-    )
-    return JSONResponse(
-        status_code=500,
-        content={"detail": "Internal server error. Check backend logs for details."},
-    )
-
-
 @app.on_event("startup")
 def log_runtime_environment() -> None:
-    logger.info("MarketMetrics API starting with database %s", database_runtime_summary())
+    logger.info("MarketMetrics API starting")
 
     # Refuse to start in production if JWT_SECRET is missing or still set to the
     # development placeholder.

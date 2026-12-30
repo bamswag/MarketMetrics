@@ -68,7 +68,7 @@ def _send_transactional_email(
 ) -> bool:
     if not _brevo_is_configured():
         if debug_action_url:
-            logger.info("Email action link: %s", _redact_action_url(debug_action_url))
+            logger.info("Email action link withheld")
         else:
             logger.debug("BREVO_API_KEY is missing — skipping transactional email")
         return False
@@ -112,12 +112,12 @@ def _send_transactional_email(
             exc.response.status_code,
         )
         if debug_action_url:
-            logger.warning("Email action link: %s", _redact_action_url(debug_action_url))
+            logger.warning("Email action link withheld")
         return False
     except Exception:
         logger.error("Brevo email delivery failed")
         if debug_action_url:
-            logger.warning("Email action link: %s", _redact_action_url(debug_action_url))
+            logger.warning("Email action link withheld")
         return False
 
 

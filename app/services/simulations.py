@@ -5,7 +5,8 @@ from datetime import date
 from statistics import pstdev
 from typing import Dict, List, Optional, Tuple
 
-from fastapi import HTTPException, status
+from fastapi import status
+from app.core.errors import MARKET_UNAVAILABLE, NO_HISTORY, PublicHTTPException, public_message
 
 from app.schemas.simulations import (
     ComparisonSummary,
@@ -45,12 +46,13 @@ async def run_simulation(req: SimulationRequest) -> SimulationResult:
         full_series = await fetch_daily_close_series(symbol)
     except Exception as e:
         # Map upstream issues to a clean API error
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+        detail = public_message(e, {NO_HISTORY}, MARKET_UNAVAILABLE)
+        raise PublicHTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail)
 
     window = slice_series(full_series, req.startDate, req.endDate)
 
     if len(window) < 2:
-        raise HTTPException(
+        raise PublicHTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Not enough price data for that date range (try a different range).",
         )
@@ -58,7 +60,7 @@ async def run_simulation(req: SimulationRequest) -> SimulationResult:
     start_price = window[0][1]
 
     if start_price <= 0:
-        raise HTTPException(status_code=400, detail="Invalid starting price from data provider.")
+        raise PublicHTTPException(status_code=400, detail="Invalid starting price from data provider.")
 
     annualization_factor = _annualization_factor_for_symbol(symbol)
 
@@ -80,7 +82,7 @@ async def run_simulation(req: SimulationRequest) -> SimulationResult:
             annualization_factor=annualization_factor,
         )
         if req.strategy == SimulationStrategy.dollar_cost_averaging and dca["performance"].contributionCount == 0:
-            raise HTTPException(
+            raise PublicHTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Date range is too short for the selected recurring contribution schedule.",
             )

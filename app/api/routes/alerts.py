@@ -1,10 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
 from typing import Optional
+
+from fastapi import APIRouter, Depends, Query, status
 
 from sqlalchemy.orm import Session
 
 from app.core.auth_dependencies import get_current_user
 from app.core.db_dependencies import get_db
+from app.core.errors import PublicHTTPException, public_message
 from app.orm_models.user import UserDB
 from app.schemas.alerts import (
     AlertEventOut,
@@ -17,6 +19,7 @@ from app.schemas.alerts import (
     PriceAlertUpdate,
 )
 from app.services.alerts import (
+    DUPLICATE_ALERT,
     bulk_update_alerts,
     create_alert,
     delete_alert,
@@ -40,7 +43,8 @@ def create_price_alert(
     try:
         return create_alert(db, current_user.userID, payload)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        detail = public_message(exc, {DUPLICATE_ALERT}, "Check the alert details and try again.")
+        raise PublicHTTPException(status_code=400, detail=detail)
 
 
 @router.get("/", response_model=AlertListResponse)
@@ -123,10 +127,11 @@ def update_price_alert(
             expires_at=payload.expiresAt,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        detail = public_message(exc, {DUPLICATE_ALERT}, "Check the alert details and try again.")
+        raise PublicHTTPException(status_code=400, detail=detail)
 
     if not alert:
-        raise HTTPException(status_code=404, detail="Alert not found")
+        raise PublicHTTPException(status_code=404, detail="Alert not found")
     return alert
 
 
@@ -138,7 +143,7 @@ def remove_price_alert(
 ):
     deleted = delete_alert(db, current_user.userID, alert_id)
     if not deleted:
-        raise HTTPException(status_code=404, detail="Alert not found")
+        raise PublicHTTPException(status_code=404, detail="Alert not found")
     return
 
 

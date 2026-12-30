@@ -7,6 +7,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import httpx
 
 from app.core.config import settings
+from app.core.errors import MARKET_UNAVAILABLE, NO_HISTORY, NO_QUOTE
 
 
 class AlpacaMarketDataError(Exception):
@@ -55,30 +56,36 @@ async def _request_json(
     url = f"{base_url.rstrip('/')}/{path.lstrip('/')}"
     client = _http_client
 
-    if client is None or client.is_closed:
-        async with httpx.AsyncClient() as temporary_client:
-            response = await temporary_client.get(
-                url,
-                params=params,
-                headers=headers,
-                timeout=timeout,
-            )
-    else:
-        response = await client.get(
-            url,
-            params=params,
-            headers=headers,
-            timeout=timeout,
-        )
+    try:
+        if client is None or client.is_closed:
+            async with httpx.AsyncClient() as temporary_client:
+                response = await temporary_client.get(url, params=params, headers=headers, timeout=timeout)
+        else:
+            response = await client.get(url, params=params, headers=headers, timeout=timeout)
+    except httpx.HTTPError:
+        # Keep transport failures distinct from provider HTTP responses.
+        raise httpx.RequestError(MARKET_UNAVAILABLE) from None
 
     if response.status_code != 200:
-        message = response.text.strip() or f"HTTP {response.status_code}"
-        raise AlpacaMarketDataError(f"Alpaca HTTP {response.status_code}: {message}")
+        raise AlpacaMarketDataError(_provider_error(response.text))
 
-    data = response.json()
+    try:
+        data = response.json()
+    except ValueError:
+        raise ValueError("Invalid market data response.") from None
     if isinstance(data, dict) and data.get("message"):
-        raise AlpacaMarketDataError(data["message"])
+        raise AlpacaMarketDataError(_provider_error(data["message"]))
     return data
+
+
+def _provider_error(body: Any) -> str:
+    # Preserve existing missing-data classification without forwarding provider text.
+    if isinstance(body, str):
+        if "No historical bar data" in body:
+            return NO_HISTORY
+        if "No quote data" in body:
+            return NO_QUOTE
+    return MARKET_UNAVAILABLE
 
 
 def _normalize_symbol(symbol: str) -> str:

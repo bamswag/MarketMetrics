@@ -177,8 +177,11 @@ class LongTermProjectionApiTests(BaseAPITestCase):
                     "app.core.auth_dependencies.get_user_by_id",
                     side_effect=OperationalError(None, None, Exception()),
                 ):
-                    with self.assertRaises(OperationalError):
-                        self.client.post(path, json=body, headers=self.auth_headers(token))
+                    response = self.client.post(path, json=body, headers=self.auth_headers(token))
+                    self.assertEqual(response.status_code, 500)
+                    self.assertEqual(response.json(), {
+                        "detail": "Internal server error. Check backend logs for details."
+                    })
             with self.TestingSessionLocal() as db:
                 user = db.query(UserDB).one()
                 user.isActive = False

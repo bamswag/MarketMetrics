@@ -304,11 +304,7 @@ def request_password_reset(db: Session, email: str) -> None:
     user.passwordResetTokenExpiresAt = _password_reset_expiry()
     db.commit()
 
-    logger.info(
-        "Password reset token created for userID=%s; expires at %s",
-        user.userID,
-        user.passwordResetTokenExpiresAt,
-    )
+    logger.info("Password reset token created")
 
     email_sent = send_password_reset_email(
         user.email,
@@ -316,9 +312,9 @@ def request_password_reset(db: Session, email: str) -> None:
         _password_reset_url(token),
     )
     if email_sent:
-        logger.info("Password reset email delivery accepted for userID=%s", user.userID)
+        logger.info("Password reset email delivery accepted")
     else:
-        logger.warning("Password reset email delivery was not accepted for userID=%s", user.userID)
+        logger.warning("Password reset email delivery was not accepted")
 
 
 def reset_password_with_token(db: Session, token: str, new_password: str) -> None:

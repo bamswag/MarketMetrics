@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
+from app.core.errors import PublicHTTPException, public_message
 from sqlalchemy.orm import Session
 
 from app.core.auth_dependencies import get_current_user
@@ -23,7 +24,8 @@ def create_watchlist_item(
     try:
         return add_watchlist_item(db, current_user.userID, payload.symbol)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        detail = public_message(e, {"Symbol already exists in watchlist"}, "Unable to add this symbol.")
+        raise PublicHTTPException(status_code=400, detail=detail)
 
 
 @router.get("/", response_model=list[WatchlistItemDetailedOut])
@@ -42,5 +44,5 @@ def remove_watchlist_item(
 ):
     deleted = delete_watchlist_item(db, current_user.userID, symbol)
     if not deleted:
-        raise HTTPException(status_code=404, detail="Symbol not found in watchlist")
+        raise PublicHTTPException(status_code=404, detail="Symbol not found in watchlist")
     return

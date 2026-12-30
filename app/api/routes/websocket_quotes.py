@@ -7,6 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.core.database import SessionLocal
+from app.core.errors import MARKET_UNAVAILABLE
 from app.core.websocket_auth import WEBSOCKET_AUTH_SUBPROTOCOL, get_user_from_ws
 from app.integrations.alpaca.client import AlpacaMarketDataError
 from app.services.alerts import evaluate_alerts_for_quote
@@ -79,10 +80,10 @@ def _classify_quote_error(exc: Exception) -> tuple[str, str]:
             return "fatal", "Server market data is not configured."
         if "no quote data" in lowered or "no historical bar data" in lowered:
             return "fatal", "Invalid symbol or no quote data is available."
-        if "http " in lowered:
+        if message == MARKET_UNAVAILABLE or "http " in lowered:
             return "transient", "Market data provider is temporarily unavailable."
 
-    return "transient", message
+    return "transient", "Unable to update the quote. Please try again."
 
 
 @router.websocket("/ws/quotes/{symbol:path}")
@@ -97,7 +98,7 @@ async def ws_quotes(websocket: WebSocket, symbol: str):
             await websocket.accept()
         accepted = True
         symbol = symbol.upper()
-        logger.info("WS authenticated userID=%s symbol=%s", user.userID, symbol)
+        logger.info("Quote stream authenticated")
 
         last_price = None
         transient_failures = 0
@@ -105,7 +106,7 @@ async def ws_quotes(websocket: WebSocket, symbol: str):
 
         while True:
             if asyncio.get_event_loop().time() - connection_opened_at > MAX_CONNECTION_SECONDS:
-                logger.info("WS max lifetime reached userID=%s symbol=%s — closing", user.userID, symbol)
+                logger.info("Quote stream lifetime reached")
                 await websocket.close(code=1001, reason="Connection lifetime limit reached. Reconnect to continue.")
                 return
 
@@ -118,7 +119,7 @@ async def ws_quotes(websocket: WebSocket, symbol: str):
                 if quote["price"] != last_price:
                     last_price = quote["price"]
 
-                    logger.debug("Sending quote for %s: %s", symbol, quote)
+                    logger.debug("Sending quote")
 
                     await websocket.send_json({"type": "quote", "data": quote})
                     triggered_alerts, user_email, email_enabled = await asyncio.to_thread(
@@ -155,12 +156,9 @@ async def ws_quotes(websocket: WebSocket, symbol: str):
                                     alert["severity"],
                                 )
                             except Exception:
-                                logger.exception(
-                                    "Email send failed for alert %s, continuing",
-                                    alert["id"],
-                                )
+                                logger.error("Alert email failed, continuing")
             except Exception as e:
-                logger.warning("Quote fetch/send error: %r", e)
+                logger.warning("Quote fetch/send failed")
                 error_kind, client_message = _classify_quote_error(e)
 
                 if error_kind == "fatal":
@@ -203,13 +201,13 @@ async def ws_quotes(websocket: WebSocket, symbol: str):
     except WebSocketDisconnect:
         logger.info("WebSocket disconnected by client")
         return
-    except Exception as e:
-        logger.error("Outer WebSocket error: %s", e, exc_info=True)
+    except Exception:
+        logger.error("Quote stream failed")
         if accepted:
             try:
                 await websocket.send_json(
                     {"type": "error", "message": "An unexpected server error occurred. Please reconnect."}
                 )
-            except RuntimeError:
+            except Exception:
                 pass
         return

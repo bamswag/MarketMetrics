@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
+from app.core.errors import PublicHTTPException
 
 from app.schemas.quotes import PublicQuotesResponse
 from app.services.quotes import get_public_quotes_cached
@@ -30,10 +31,10 @@ async def public_quotes(
 ):
     requested_symbols = _parse_symbols(symbols)
     if not requested_symbols:
-        raise HTTPException(status_code=400, detail="At least one symbol is required.")
+        raise PublicHTTPException(status_code=400, detail="At least one symbol is required.")
 
     if len(requested_symbols) > MAX_PUBLIC_QUOTE_SYMBOLS:
-        raise HTTPException(
+        raise PublicHTTPException(
             status_code=400,
             detail=f"Quote lookup is limited to {MAX_PUBLIC_QUOTE_SYMBOLS} symbols per request.",
         )

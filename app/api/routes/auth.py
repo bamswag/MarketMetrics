@@ -1,6 +1,6 @@
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request, status, Depends
+from fastapi import APIRouter, Query, Request, status, Depends
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import _jwt_settings, create_access_token
 from app.core.auth_dependencies import get_current_user
 from app.core.db_dependencies import get_db
+from app.core.errors import PublicHTTPException, public_message
 from app.orm_models.user import UserDB
 from app.schemas.users import (
     AuthMessage,
@@ -38,6 +39,36 @@ from app.services.auth import (
 )
 
 
+ACCOUNT_FALLBACK = "Please check your account details and try again."
+ACCOUNT_ERRORS = {
+    "Email already registered",
+    "Display name cannot be empty.",
+    "Email address cannot be empty.",
+    "That email address is already in use.",
+    "Enter your current password to continue.",
+    "Current password is incorrect.",
+    "Choose a password that is different from your current one.",
+    "Password reset link is invalid or expired.",
+    "Email verification link is invalid or expired.",
+}
+GOOGLE_ERRORS = {
+    "Frontend origin is invalid.",
+    "Frontend origin is not allowed.",
+    "Backend origin is invalid.",
+    "Google login is not configured on this server.",
+    "Google login request expired. Please try again.",
+    "Google login request is invalid. Please try again.",
+    "Google login request expired or was already used. Please try again.",
+    "Google login did not return an access token.",
+    "Unable to complete Google login. Please try again.",
+    "Google account email is unavailable or unverified.",
+    "Google account identifier is unavailable.",
+    "This MarketMetrics account is currently unavailable.",
+    "This MarketMetrics account is already linked to a different Google account.",
+    "Unable to link this Google account. Please try again.",
+    "Agree to the Terms and Privacy Policy before creating your account.",
+}
+
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
@@ -63,7 +94,8 @@ def register(payload: UserCreate, db: Session = Depends(get_db)):
         user = register_user(db, payload.email, raw_password, payload.displayName)
         return user
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        detail = public_message(e, ACCOUNT_ERRORS, ACCOUNT_FALLBACK)
+        raise PublicHTTPException(status_code=400, detail=detail)
 
 
 @router.post("/login", response_model=Token)
@@ -74,7 +106,7 @@ def login(
     # Swagger sends email in "username"
     user = authenticate_user(db, form_data.username, form_data.password)
     if not user:
-        raise HTTPException(
+        raise PublicHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
             headers={"WWW-Authenticate": "Bearer"},
@@ -109,7 +141,8 @@ def update_me(
             email=payload.email,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        detail = public_message(exc, ACCOUNT_ERRORS, ACCOUNT_FALLBACK)
+        raise PublicHTTPException(status_code=400, detail=detail)
 
 
 @router.patch("/me/preferences", response_model=UserOut)
@@ -124,7 +157,7 @@ def update_preferences(
     if payload.riskProfile is not None:
         valid_profiles = {"conservative", "moderate", "aggressive"}
         if payload.riskProfile not in valid_profiles:
-            raise HTTPException(status_code=400, detail="Invalid risk profile value.")
+            raise PublicHTTPException(status_code=400, detail="Invalid risk profile value.")
         current_user.riskProfile = payload.riskProfile
 
     db.commit()
@@ -146,7 +179,8 @@ def update_password(
             new_password=payload.newPassword,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        detail = public_message(exc, ACCOUNT_ERRORS, ACCOUNT_FALLBACK)
+        raise PublicHTTPException(status_code=400, detail=detail)
 
     return {"message": "Password updated successfully."}
 
@@ -173,7 +207,8 @@ def reset_password(payload: PasswordResetRequest, db: Session = Depends(get_db))
     try:
         reset_password_with_token(db, payload.token, payload.newPassword)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        detail = public_message(exc, ACCOUNT_ERRORS, ACCOUNT_FALLBACK)
+        raise PublicHTTPException(status_code=400, detail=detail)
 
     return {"message": "Password reset successfully."}
 
@@ -183,7 +218,8 @@ def verify_email(payload: EmailVerificationRequest, db: Session = Depends(get_db
     try:
         verify_email_token(db, payload.token)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        detail = public_message(exc, ACCOUNT_ERRORS, ACCOUNT_FALLBACK)
+        raise PublicHTTPException(status_code=400, detail=detail)
 
     return {"message": "Email verified successfully."}
 
@@ -211,7 +247,7 @@ def google_login(
         return RedirectResponse(
             url=build_frontend_auth_redirect(
                 redirect_path,
-                error=str(exc),
+                error=public_message(exc, GOOGLE_ERRORS, "Unable to complete Google login. Please try again."),
             ),
             status_code=status.HTTP_307_TEMPORARY_REDIRECT,
         )
@@ -249,7 +285,7 @@ async def google_callback(
         return RedirectResponse(
             url=build_frontend_auth_redirect(
                 fallback_path,
-                error=str(exc),
+                error=public_message(exc, GOOGLE_ERRORS, "Unable to complete Google login. Please try again."),
                 frontend_origin=fallback_frontend_origin,
             ),
             status_code=status.HTTP_307_TEMPORARY_REDIRECT,

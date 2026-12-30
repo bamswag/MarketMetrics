@@ -3,6 +3,7 @@ from typing import Any, Dict, Optional
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.errors import MARKET_UNAVAILABLE, NO_QUOTE, public_message
 from app.integrations.alpaca.market_data import fetch_snapshots
 from app.orm_models.watchlist_item import WatchlistItemDB
 from app.schemas.watchlists import (
@@ -90,7 +91,7 @@ async def get_watchlist_items_detailed(
         snapshots = await fetch_snapshots(symbols, asset_class_map=asset_class_map)
     except Exception as exc:  # pragma: no cover - defensive fallback
         snapshots = {}
-        batch_error = str(exc) or repr(exc)
+        batch_error = public_message(exc, {NO_QUOTE}, MARKET_UNAVAILABLE)
 
     readiness_by_symbol = await get_chart_readiness_batch(symbols)
     detailed_items: list[WatchlistItemDetailedOut] = []
@@ -153,7 +154,7 @@ async def get_quote_for_watchlist_item(symbol: str) -> WatchlistQuoteOut:
             source=quote.get("source"),
         )
     except Exception as exc:
-        return WatchlistQuoteOut(unavailableReason=str(exc) or repr(exc))
+        return WatchlistQuoteOut(unavailableReason=public_message(exc, {NO_QUOTE}, MARKET_UNAVAILABLE))
 
 
 def delete_watchlist_item(db: Session, user_id: str, symbol: str) -> bool:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
+from app.core.errors import INTERNAL_ERROR, MARKET_UNAVAILABLE, PublicHTTPException
 
 from app.integrations.alpaca.client import AlpacaMarketDataError
 from app.schemas.movers import (
@@ -28,17 +29,17 @@ async def get_featured_mover_route(
             direction=direction,
             asset=asset,
         )
-    except AlpacaMarketDataError as exc:
-        raise HTTPException(status_code=502, detail=f"Alpaca error: {str(exc)}")
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Server error: {str(exc)}")
+    except AlpacaMarketDataError:
+        raise PublicHTTPException(status_code=502, detail=MARKET_UNAVAILABLE)
+    except Exception:
+        raise PublicHTTPException(status_code=500, detail=INTERNAL_ERROR)
 
 
 @router.get("/", response_model=MoversResponse)
 async def get_movers(limit: int = Query(default=5, ge=1, le=MAX_MOVERS_LIMIT)):
     try:
         return await get_market_movers(limit)
-    except AlpacaMarketDataError as exc:
-        raise HTTPException(status_code=502, detail=f"Alpaca error: {str(exc)}")
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Server error: {str(exc)}")
+    except AlpacaMarketDataError:
+        raise PublicHTTPException(status_code=502, detail=MARKET_UNAVAILABLE)
+    except Exception:
+        raise PublicHTTPException(status_code=500, detail=INTERNAL_ERROR)

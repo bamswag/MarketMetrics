@@ -1,6 +1,7 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
+from app.core.errors import PublicHTTPException
 from sqlalchemy.orm import Session
 
 from app.core.admin_dependencies import get_current_admin_user
@@ -57,7 +58,7 @@ def set_user_status(
     admin=Depends(get_current_admin_user),
 ):
     if userID == admin.userID:
-        raise HTTPException(status_code=400, detail="You cannot deactivate your own account.")
+        raise PublicHTTPException(status_code=400, detail="You cannot deactivate your own account.")
     user = admin_service.get_user_by_id_admin(db, userID)
     return admin_service.set_account_status(db, user, payload.active, admin.userID)
 
@@ -89,7 +90,7 @@ def demote_user(
     admin=Depends(get_current_admin_user),
 ):
     if userID == admin.userID:
-        raise HTTPException(status_code=400, detail="You cannot demote yourself.")
+        raise PublicHTTPException(status_code=400, detail="You cannot demote yourself.")
     user = admin_service.get_user_by_id_admin(db, userID)
     return admin_service.demote_user(db, user, admin.userID)
 
@@ -122,7 +123,7 @@ def delete_user(
     admin=Depends(get_current_admin_user),
 ):
     if userID == admin.userID:
-        raise HTTPException(status_code=400, detail="You cannot delete your own account.")
+        raise PublicHTTPException(status_code=400, detail="You cannot delete your own account.")
     user = admin_service.get_user_by_id_admin(db, userID)
     admin_service.delete_user(db, user, admin.userID)
     return AuthMessage(message="User deleted.")
