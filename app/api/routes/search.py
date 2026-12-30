@@ -15,7 +15,18 @@ async def company_search(
     query = q.strip()
     candidates = search_symbol_catalog(query, limit=75)
     built = [build_search_result(item) for item in candidates]
-    readiness = await get_chart_readiness_batch(result["symbol"] for result in built)
+    # Only the leading exact ticker, pair alias or company name merits a
+    # separate history request. A fuzzy match must not multiply provider calls.
+    verify_missing = None
+    if built:
+        symbol = built[0]["symbol"]
+        name = built[0]["name"].casefold()
+        term = query.casefold()
+        if term in (symbol.casefold(), symbol.split("/")[0].casefold(), name) or name.startswith(term + " "):
+            verify_missing = symbol
+    readiness = await get_chart_readiness_batch(
+        (result["symbol"] for result in built), verify_missing=verify_missing,
+    )
     results = []
     for result in built:
         chart = readiness.get(result["symbol"].upper())

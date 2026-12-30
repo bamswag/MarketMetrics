@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import math
 import time
 from bisect import bisect_left
 from datetime import date, timedelta
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from app.integrations.alpaca.market_data import fetch_daily_close_series_batch
+from app.integrations.alpaca.market_data import fetch_daily_close_series, fetch_daily_close_series_batch
 from app.schemas.instruments import ChartReadinessMetadata, InstrumentRange
 from app.services.search import get_symbol_asset_class, get_symbol_metadata, is_chartable_instrument
 
@@ -37,6 +38,7 @@ RANGE_ORDER = [
     InstrumentRange.five_years,
 ]
 READINESS_LOOKBACK_DAYS = 182
+MISSING_HISTORY_TIMEOUT_SECONDS = 3
 READINESS_SUCCESS_TTL_SECONDS = 6 * 60 * 60
 READINESS_FAILURE_TTL_SECONDS = 15 * 60
 READINESS_CACHE_MAX_SIZE = 512
@@ -124,6 +126,7 @@ async def get_chart_readiness_batch(
     symbols: Iterable[str],
     *,
     end_date: Optional[date] = None,
+    verify_missing: Optional[str] = None,
 ) -> Dict[str, ChartReadinessMetadata]:
     end = end_date or date.today()
     normalized = list(dict.fromkeys(symbol.strip().upper() for symbol in symbols if symbol.strip()))
@@ -142,15 +145,30 @@ async def get_chart_readiness_batch(
 
     if missing:
         asset_class_map = {symbol: get_symbol_asset_class(symbol) for symbol in missing}
+        start = end - timedelta(days=READINESS_LOOKBACK_DAYS)
         try:
             history_map = await fetch_daily_close_series_batch(
                 missing,
-                start=end - timedelta(days=READINESS_LOOKBACK_DAYS),
+                start=start,
                 end=end,
                 asset_class_map=asset_class_map,
             )
         except Exception:
             history_map = {}
+        else:
+            # An omitted symbol may have usable bars on the single-symbol endpoint.
+            # Explicit empty or short histories still follow the normal cache policy.
+            if verify_missing and verify_missing in missing and history_map.get(verify_missing) is None:
+                try:
+                    history_map[verify_missing] = await asyncio.wait_for(
+                        fetch_daily_close_series(
+                            verify_missing, start=start, end=end, asset_class=asset_class_map[verify_missing],
+                        ),
+                        timeout=MISSING_HISTORY_TIMEOUT_SECONDS,
+                    )
+                except Exception:
+                    # Keep the other results and leave this symbol unverified for the next search.
+                    pass
         for symbol in missing:
             # An absent result is inconclusive. An explicit empty history is a
             # completed lookup and still qualifies for negative caching.

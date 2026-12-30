@@ -143,6 +143,55 @@ for (const width of [320, 1440]) {
   }
 }
 
+test('weekly featured chart draws a line and follows the selected filters', async t => {
+  const { page, calls } = await open(t, 390, 'dark')
+  await page.goto(origin + '/')
+  const card = page.locator('.featured-mover-shell')
+  await card.getByText(/AAPL week chart/).waitFor({ state: 'attached' })
+  const line = card.locator('path.recharts-area-curve')
+  await line.waitFor()
+  assert.ok(await line.evaluate(el => el.getTotalLength() > 0))
+  await page.getByLabel('Featured mover direction').selectOption('loser')
+  await card.getByText(/MSFT week chart/).waitFor({ state: 'attached' })
+  await page.getByLabel('Featured mover asset type').selectOption('stocks')
+  await page.getByLabel('Featured mover time range').selectOption('month')
+  await card.getByText(/MSFT month chart/).waitFor({ state: 'attached' })
+  assert.ok(calls.some(call => call.featured?.period === 'month' &&
+    call.featured.direction === 'loser' && call.featured.asset === 'stocks'))
+})
+
+test('empty weekly selection recovers when switching to a populated period', async t => {
+  const { page, featured } = await open(t, 1440, 'light')
+  featured.emptyWeek = true
+  await page.goto(origin + '/')
+  const card = page.locator('.featured-mover-shell')
+  await card.getByText(/No featured mover/).waitFor()
+  assert.equal(await card.locator('svg.recharts-surface').count(), 0)
+  await page.getByLabel('Featured mover time range').selectOption('month')
+  await card.getByText(/AAPL month chart/).waitFor({ state: 'attached' })
+  await card.locator('path.recharts-area-curve').waitFor()
+  assert.equal(await card.getByText(/No featured mover/).count(), 0)
+})
+
+test('exact search opens the matching chart rather than a fuzzy alternative', async t => {
+  const { page } = await open(t, 390, 'light')
+  await page.goto(origin + '/search-results/AAPL')
+  const top = page.locator('.top-result-card')
+  await top.getByRole('link', { name: /AAPL/ }).click()
+  await page.waitForURL('**/instrument/AAPL')
+  await page.getByText(/Latest close.*159.*chart high.*159.*chart low.*100/).waitFor({ state: 'attached' })
+  const line = page.locator('.instrument-chart-frame path.recharts-area-curve')
+  await line.waitFor()
+  assert.ok(await line.evaluate(el => el.getTotalLength() > 0))
+})
+
+test('an empty search does not show a stale result', async t => {
+  const { page } = await open(t, 320, 'dark')
+  await page.goto(origin + '/search-results/ZZZZZZZZ')
+  await page.getByText(/No results for "ZZZZZZZZ"/).waitFor()
+  assert.equal(await page.locator('.top-result-card').count(), 0)
+})
+
 for (const user of [undefined, 'alice']) {
   test('median and profit threshold for ' + (user ?? 'guest'), async t => {
     const { page, simulation } = await open(t, user ? 1440 : 320, 'dark')

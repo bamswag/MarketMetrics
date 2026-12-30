@@ -1,11 +1,14 @@
 import asyncio
 import tempfile
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import app.services.search as search_service
+from app.integrations.alpaca import market_data
 from app.schemas.instruments import ChartReadinessMetadata, InstrumentRange
+from app.services import chart_readiness
 from app.services.search import (
     DEFAULT_MOVER_UNIVERSE_BY_CATEGORY,
     get_dynamic_mover_universe_symbols_by_category,
@@ -19,6 +22,118 @@ try:
     from test_auth import BaseAPITestCase
 except ModuleNotFoundError:
     from tests.test_auth import BaseAPITestCase
+
+
+class ExactSearchTests(BaseAPITestCase):
+    def setUp(self):
+        super().setUp()
+        chart_readiness._readiness_cache.clear()
+        self.addCleanup(chart_readiness._readiness_cache.clear)
+        self.catalog = [
+            {"symbol": "AAPL", "name": "Apple Inc."},
+            {"symbol": "XPL", "name": "Fixture XPL"},
+            {"symbol": "BTC/USD", "name": "Bitcoin", "asset_class": "crypto"},
+            {"symbol": "MSFT", "name": "Microsoft"},
+            {"symbol": "INACTIVE", "name": "Inactive", "tradable": False},
+        ]
+        self.metadata = {item["symbol"]: item for item in self.catalog}
+        for target, value in (
+            ("app.services.search.load_symbol_catalog", lambda: self.catalog),
+            ("app.services.search.get_symbol_metadata", self.metadata.get),
+            ("app.services.chart_readiness.get_symbol_metadata", self.metadata.get),
+        ):
+            mock = patch(target, value)
+            mock.start()
+            self.addCleanup(mock.stop)
+        self.bars = [
+            {"t": (date.today() - timedelta(days=day)).isoformat() + "T00:00:00Z", "c": 100 + day}
+            for day in range(40, -1, -1)
+        ]
+        provider = patch.object(market_data, "_request_json")
+        self.request = provider.start()
+        self.addCleanup(provider.stop)
+
+    def search(self, query):
+        response = self.client.get("/search/companies", params={"q": query})
+        self.assertEqual(response.status_code, 200)
+        return response.json()["results"]
+
+    def test_omitted_leading_match_is_verified_in_same_search(self):
+        for query, symbol in (
+            (" AAPL ", "AAPL"), ("apple", "AAPL"), ("Apple Inc.", "AAPL"),
+            ("MSFT", "MSFT"), ("BTC", "BTC/USD"), ("BTC/USD", "BTC/USD"),
+        ):
+            with self.subTest(query=query):
+                chart_readiness._readiness_cache.clear()
+                self.request.reset_mock()
+                batch = {"XPL": self.bars} if query.strip() == "AAPL" else {}
+                single = {symbol: self.bars} if symbol == "BTC/USD" else self.bars
+                self.request.side_effect = [{"bars": batch}, {"bars": single}]
+                results = self.search(query)
+                self.assertEqual([row["symbol"] for row in results], [symbol, *batch])
+                self.assertEqual(results[0]["historyPointCount"], len(self.bars))
+                self.assertTrue(results[0]["chartReady"])
+                self.assertEqual(results[0]["matchScore"], 0.86 if query.lower().startswith("apple") else 1.0)
+                self.assertEqual(self.search(query), results)
+                self.assertEqual(self.request.await_count, 2)
+                first, second = (call.kwargs for call in self.request.await_args_list)
+                self.assertEqual(first["params"]["start"], second["params"]["start"])
+                self.assertEqual(first["params"]["end"], second["params"]["end"])
+                if symbol == "BTC/USD":
+                    self.assertEqual(second["params"]["symbols"], symbol)
+                else:
+                    self.assertEqual(second["path"], f"/v2/stocks/{symbol}/bars")
+
+    def test_ineligible_or_fuzzy_results_do_not_trigger_extra_requests(self):
+        for query, bars in (
+            ("AAPL", {"AAPL": []}),
+            ("AAPL", {"AAPL": self.bars[:4]}),
+            ("AAPL", {"AAPL": [{**bar, "c": 100} for bar in self.bars]}),
+            ("APPLLE", {}),
+        ):
+            with self.subTest(query=query, bars=len(bars)):
+                chart_readiness._readiness_cache.clear()
+                self.request.reset_mock()
+                self.request.return_value = {"bars": bars}
+                self.assertEqual(self.search(query), [])
+                self.request.assert_awaited_once()
+        self.request.reset_mock()
+        self.assertEqual(self.search("INACTIVE"), [])
+        self.request.assert_not_awaited()
+
+    def test_failed_verification_keeps_other_results_and_retries_next_search(self):
+        self.request.side_effect = [
+            {"bars": {"XPL": self.bars}},
+            market_data.AlpacaMarketDataError("Unavailable"),
+            {"bars": {"AAPL": self.bars}},
+        ]
+        self.assertEqual([row["symbol"] for row in self.search("AAPL")], ["XPL"])
+        self.assertEqual([row["symbol"] for row in self.search("AAPL")], ["AAPL", "XPL"])
+        self.assertEqual(self.request.await_args.kwargs["params"]["symbols"], "AAPL")
+        self.assertEqual(self.request.await_count, 3)
+
+    def test_single_symbol_check_still_requires_usable_history(self):
+        self.request.side_effect = [{"bars": {"XPL": self.bars}}, {"bars": self.bars[:4]}]
+        self.assertEqual([row["symbol"] for row in self.search("AAPL")], ["XPL"])
+        self.assertEqual([row["symbol"] for row in self.search("AAPL")], ["XPL"])
+        self.assertEqual(self.request.await_count, 2)
+
+    def test_timeout_keeps_verified_results_and_leaves_missing_symbol_retryable(self):
+        self.request.side_effect = [{"bars": {"XPL": self.bars}}, {"bars": {"AAPL": self.bars}}]
+        with patch.object(chart_readiness, "MISSING_HISTORY_TIMEOUT_SECONDS", 0):
+            self.assertEqual([row["symbol"] for row in self.search("AAPL")], ["XPL"])
+        self.assertEqual([row["symbol"] for row in self.search("AAPL")], ["AAPL", "XPL"])
+
+    def test_complete_batch_keeps_order_and_response_limit(self):
+        self.catalog.extend({"symbol": f"AAPL{i:02}", "name": "Fixture"} for i in range(80))
+        self.metadata.update({item["symbol"]: item for item in self.catalog})
+        self.request.return_value = {"bars": {item["symbol"]: self.bars for item in self.catalog}}
+        results = self.search("AAPL")
+        self.assertEqual(len(results), 50)
+        self.assertEqual(results[0]["symbol"], "AAPL")
+        self.assertEqual([row["symbol"] for row in results[1:]], [f"AAPL{i:02}" for i in range(79, 30, -1)])
+        self.assertEqual(self.request.await_count, 2)
+        self.assertEqual(sum(len(call.kwargs["params"]["symbols"].split(",")) for call in self.request.await_args_list), 75)
 
 
 class SearchRouteTests(BaseAPITestCase):
