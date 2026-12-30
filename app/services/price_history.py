@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from contextlib import asynccontextmanager
 from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -15,12 +16,39 @@ from app.services.search import get_symbol_asset_class
 HistoryCacheKey = Tuple[str, str, Optional[str], Optional[str]]
 EarliestDateCacheKey = Tuple[str, str, Optional[str]]
 
+
+class _RefreshLock(asyncio.Lock):
+    users = 0
+
+
+@asynccontextmanager
+async def _refresh_lock(locks, key):
+    lock = locks.setdefault(key, _RefreshLock())
+    # Register before waiting. Between release and handoff, locked() can be
+    # false even though another caller is already queued on this lock.
+    lock.users += 1
+    try:
+        async with lock:
+            yield
+    finally:
+        lock.users -= 1
+        if not lock.users and locks.get(key) is lock:
+            del locks[key]
+
+
+def _evict_entry(cache, locks, key):
+    cache.pop(key, None)
+    # Retire only idle entries. An active lock outlives its cached value.
+    if not getattr(locks.get(key), "users", 0):
+        locks.pop(key, None)
+
+
 _history_cache: Dict[HistoryCacheKey, Tuple[float, List[Tuple[date, float]]]] = {}
-_history_locks: Dict[HistoryCacheKey, asyncio.Lock] = {}
+_history_locks: Dict[HistoryCacheKey, _RefreshLock] = {}
 _bar_history_cache: Dict[HistoryCacheKey, Tuple[float, List[Dict[str, Any]]]] = {}
-_bar_history_locks: Dict[HistoryCacheKey, asyncio.Lock] = {}
+_bar_history_locks: Dict[HistoryCacheKey, _RefreshLock] = {}
 _earliest_date_cache: Dict[EarliestDateCacheKey, Tuple[float, date]] = {}
-_earliest_date_locks: Dict[EarliestDateCacheKey, asyncio.Lock] = {}
+_earliest_date_locks: Dict[EarliestDateCacheKey, _RefreshLock] = {}
 
 # Historical series can be much larger than quote snapshots, so keep this cache
 # intentionally smaller and short-lived to avoid steady process growth.
@@ -68,15 +96,13 @@ def _evict_stale_and_overflow() -> None:
         if now - cached_at > _CACHE_HARD_TTL_SECONDS
     ]
     for key in stale:
-        _history_cache.pop(key, None)
-        _history_locks.pop(key, None)
+        _evict_entry(_history_cache, _history_locks, key)
 
     if len(_history_cache) > _CACHE_MAX_SIZE:
         sorted_keys = sorted(_history_cache, key=lambda key: _history_cache[key][0])
         evict_count = len(_history_cache) - _CACHE_MAX_SIZE // 2
         for key in sorted_keys[:evict_count]:
-            _history_cache.pop(key, None)
-            _history_locks.pop(key, None)
+            _evict_entry(_history_cache, _history_locks, key)
 
 
 def _evict_stale_and_overflow_bars() -> None:
@@ -88,15 +114,13 @@ def _evict_stale_and_overflow_bars() -> None:
         if now - cached_at > _CACHE_HARD_TTL_SECONDS
     ]
     for key in stale:
-        _bar_history_cache.pop(key, None)
-        _bar_history_locks.pop(key, None)
+        _evict_entry(_bar_history_cache, _bar_history_locks, key)
 
     if len(_bar_history_cache) > _BAR_CACHE_MAX_SIZE:
         sorted_keys = sorted(_bar_history_cache, key=lambda key: _bar_history_cache[key][0])
         evict_count = len(_bar_history_cache) - _BAR_CACHE_MAX_SIZE // 2
         for key in sorted_keys[:evict_count]:
-            _bar_history_cache.pop(key, None)
-            _bar_history_locks.pop(key, None)
+            _evict_entry(_bar_history_cache, _bar_history_locks, key)
 
 
 def _evict_stale_and_overflow_earliest_dates() -> None:
@@ -108,8 +132,7 @@ def _evict_stale_and_overflow_earliest_dates() -> None:
         if now - cached_at > _EARLIEST_DATE_CACHE_HARD_TTL_SECONDS
     ]
     for key in stale:
-        _earliest_date_cache.pop(key, None)
-        _earliest_date_locks.pop(key, None)
+        _evict_entry(_earliest_date_cache, _earliest_date_locks, key)
 
     if len(_earliest_date_cache) > _EARLIEST_DATE_CACHE_MAX_SIZE:
         sorted_keys = sorted(
@@ -118,8 +141,7 @@ def _evict_stale_and_overflow_earliest_dates() -> None:
         )
         evict_count = len(_earliest_date_cache) - _EARLIEST_DATE_CACHE_MAX_SIZE // 2
         for key in sorted_keys[:evict_count]:
-            _earliest_date_cache.pop(key, None)
-            _earliest_date_locks.pop(key, None)
+            _evict_entry(_earliest_date_cache, _earliest_date_locks, key)
 
 
 async def fetch_daily_close_series(
@@ -167,8 +189,7 @@ async def get_daily_close_series_cached(
         if now - cached_at < min_ttl_seconds:
             return list(payload)
 
-    lock = _history_locks.setdefault(key, asyncio.Lock())
-    async with lock:
+    async with _refresh_lock(_history_locks, key):
         now = time.time()
         if key in _history_cache:
             cached_at, payload = _history_cache[key]
@@ -200,8 +221,7 @@ async def get_daily_bar_series_cached(
         if now - cached_at < min_ttl_seconds:
             return [dict(row) for row in payload]
 
-    lock = _bar_history_locks.setdefault(key, asyncio.Lock())
-    async with lock:
+    async with _refresh_lock(_bar_history_locks, key):
         now = time.time()
         if key in _bar_history_cache:
             cached_at, payload = _bar_history_cache[key]
@@ -234,8 +254,7 @@ async def get_earliest_available_close_date_cached(
         if now - cached_at < min_ttl_seconds:
             return payload
 
-    lock = _earliest_date_locks.setdefault(key, asyncio.Lock())
-    async with lock:
+    async with _refresh_lock(_earliest_date_locks, key):
         now = time.time()
         if key in _earliest_date_cache:
             cached_at, payload = _earliest_date_cache[key]
