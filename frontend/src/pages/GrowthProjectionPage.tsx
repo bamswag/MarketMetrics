@@ -227,23 +227,23 @@ function ProjectionTooltip(props: any) {
       <span className="instrument-tooltip-date">{year}</span>
       {p50 != null && (
         <span className={`projection-tooltip-row projection-tooltip-row--main-${tone}`}>
-          Most likely: {formatCompact(p50)}
+          Median value: {formatCompact(p50)}
         </span>
       )}
       {pnl != null && (
         <span className={`projection-tooltip-row projection-tooltip-row--${tone}`}>
-          P&amp;L: {pnl >= 0 ? '+' : ''}{formatCompact(pnl)}
+          Median gain/loss: {pnl >= 0 ? '+' : ''}{formatCompact(pnl)}
           {pnlPct != null ? ` (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%)` : ''}
         </span>
       )}
       {p10 != null && p90 != null && (
         <span className="projection-tooltip-row">
-          Range: {formatTooltipPair(p10, p90)}
+          Middle 80%: {formatTooltipPair(p10, p90)}
         </span>
       )}
       {baseline != null && (
         <span className="projection-tooltip-row">
-          Average growth: {formatCompact(baseline)}
+          Fixed-rate baseline: {formatCompact(baseline)}
         </span>
       )}
       {invested != null && (
@@ -399,19 +399,10 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
     && chartData.length > 0
     && !hasAnimatedProjectionChart
 
-  // Auto-generated plain-English summary sentence
-  const summaryLine = useMemo(() => {
-    if (!result) return null
-    const probPct = Math.round(result.monteCarloSummary.probabilityOfProfit * 100)
-    const p50 = formatCompact(result.monteCarloSummary.p50EndValue)
-    const invested = formatCompact(result.totalInvested)
-    const yrs = `${years} year${years !== 1 ? 's' : ''}`
-    const gaining = result.monteCarloSummary.p50EndValue >= result.totalInvested
-    if (gaining) {
-      return `Based on your inputs, there's a ${probPct}% chance your ${invested} investment grows to at least ${p50} over ${yrs}.`
-    }
-    return `Based on your inputs, your ${invested} investment is most likely to decline to ${p50} over ${yrs}. There's only a ${probPct}% chance of ending with a profit.`
-  }, [result, years])
+  const profitProbability = result?.monteCarloSummary.probabilityOfProfit.toLocaleString(resolveLocale(), {
+    style: 'percent',
+    maximumFractionDigits: 2,
+  })
 
   // CSS custom property for slider track fill
   const sliderFill = `${((years - 1) / 49) * 100}%`
@@ -451,7 +442,7 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
         <div className="proj-decline-warning" data-scroll-reveal="fade" data-scroll-tone="negative">
           <span className="proj-decline-warning-icon" aria-hidden>⚠</span>
           <p>
-            This asset has historically declined in value. Simulations based on past performance will project losses.
+            This asset has historically declined in value. Some simulated outcomes may show losses.
           </p>
         </div>
       )}
@@ -461,13 +452,13 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
         <>
           <div className={`projection-summary-grid${isUpdating ? ' projection-summary-grid--updating' : ''}`} data-scroll-stagger>
 
-            {/* Card 1: Most likely outcome — colour reflects gain vs loss */}
+            {/* Card 1: Median ending value */}
             <div
               className={`projection-summary-card projection-summary-card--main-${resultTone}`}
               data-scroll-item
               data-scroll-tone={resultTone}
             >
-              <span className="projection-summary-label">Most likely outcome</span>
+              <span className="projection-summary-label">Median ending value</span>
               <span className={`projection-summary-value projection-summary-value--${resultTone}`}>
                 {formatCompact(result.monteCarloSummary.p50EndValue)}
               </span>
@@ -475,7 +466,7 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
                 {pctChange >= 0 ? '+' : ''}{pctChange.toFixed(1)}% from invested
               </span>
               <span className="projection-summary-sub">
-                your most likely portfolio value after {years} year{years !== 1 ? 's' : ''}
+                50th percentile after {years} year{years !== 1 ? 's' : ''}
               </span>
             </div>
 
@@ -485,7 +476,7 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
                 Chance of profit
                 <span
                   className="proj-info-icon"
-                  title="Out of 1,000 simulated futures, this many ended with more money than you put in"
+                  title="The share of simulations that ended above the total invested, including contributions. Breaking even does not count as profit."
                 >
                   {' '}ⓘ
                 </span>
@@ -497,16 +488,16 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
                     : 'projection-summary-value--negative'
                 }`}
               >
-                {(result.monteCarloSummary.probabilityOfProfit * 100).toFixed(0)}%
+                {profitProbability}
               </span>
               <span className="projection-summary-sub">
-                across {result.monteCarloSummary.runs.toLocaleString()} simulated futures
+                of {result.monteCarloSummary.runs.toLocaleString()} runs ended above {formatCompact(result.totalInvested)} invested
               </span>
             </div>
 
-            {/* Card 3: Estimated profit */}
+            {/* Card 3: Median gain or loss */}
             <div className="projection-summary-card" data-scroll-item data-scroll-tone={profitTone}>
-              <span className="projection-summary-label">Estimated profit</span>
+              <span className="projection-summary-label">Median gain or loss</span>
               <span
                 className={`projection-summary-value projection-summary-value--${profitTone}`}
               >
@@ -531,12 +522,10 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
             </div>
           </div>
 
-          {/* Auto-generated summary sentence */}
-          {summaryLine && (
-            <p className={`projection-summary-sentence${!isGain ? ' projection-summary-sentence--decline' : ''}${isUpdating ? ' projection-summary-sentence--updating' : ''}`}>
-              {summaryLine}
-            </p>
-          )}
+          <p className={`projection-summary-sentence${!isGain ? ' projection-summary-sentence--decline' : ''}${isUpdating ? ' projection-summary-sentence--updating' : ''}`}>
+            The median ending value after {years} year{years !== 1 ? 's' : ''} is {formatCompact(result.monteCarloSummary.p50EndValue)}.{' '}
+            In {profitProbability} of simulations, the portfolio finished above the {formatCompact(result.totalInvested)} invested.
+          </p>
         </>
       )}
 
@@ -657,18 +646,18 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
                     className="projection-legend-swatch projection-legend-swatch--solid"
                     style={{ background: 'var(--green-chart)' }}
                   />
-                  Most likely outcome
+                  Median value
                 </span>
                 <span className="projection-legend-item">
                   <span className="projection-legend-swatch projection-legend-swatch--band" />
-                  Likely range (80% of scenarios)
+                  Middle 80% of simulations
                 </span>
                 <span className="projection-legend-item">
                   <span
                     className="projection-legend-swatch projection-legend-swatch--dashed"
                     style={{ borderTopColor: 'var(--chart-neutral)' }}
                   />
-                  Average growth
+                  Fixed-rate baseline
                 </span>
                 <span className="projection-legend-item">
                   <span
@@ -690,7 +679,10 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
           <div className="projection-chart-wrap">
             {chartSummary ? (
               <p className="sr-only">
-                {symbol} {years}-year most-likely portfolio projection. First {formatCompact(chartSummary.first)}, latest {formatCompact(chartSummary.latest)}, high {formatCompact(chartSummary.high)}, low {formatCompact(chartSummary.low)}. The most-likely path {chartSummary.change >= 0 ? 'rises' : 'falls'} by {Math.abs(chartSummary.changePercent).toFixed(2)} percent.
+                {symbol} {years}-year median portfolio value. First {formatCompact(chartSummary.first)}, last {formatCompact(chartSummary.latest)}, high {formatCompact(chartSummary.high)}, low {formatCompact(chartSummary.low)}.{' '}
+                {chartSummary.change === 0
+                  ? 'The median ends at its starting value.'
+                  : `The median ${chartSummary.change > 0 ? 'rises' : 'falls'} by ${Math.abs(chartSummary.changePercent).toFixed(2)} percent.`}
               </p>
             ) : null}
             <ResponsiveContainer
@@ -807,7 +799,7 @@ export function GrowthProjectionPage({ token, userID }: GrowthProjectionPageProp
                   type="monotone"
                 />
 
-                {/* Most likely outcome (median) — thick teal, dominant line on the chart */}
+                {/* Median value — thick teal, dominant line on the chart */}
                 <Line
                   animationDuration={480}
                   animationEasing="ease-out"

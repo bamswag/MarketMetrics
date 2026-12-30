@@ -44,21 +44,25 @@ function forecast({ horizonDays }) {
   }
 }
 
-function projection({ years, initialAmount }) {
-  const values = { pessimistic: 900, baseline: 1500, optimistic: 2000, monteCarloP10: 800, monteCarloP50: 1500, monteCarloP90: 2100 }
+function projection({ years, initialAmount, recurringContribution }, { median, probability }) {
+  const projectedContributionTotal = recurringContribution * years * 12
+  const totalInvested = initialAmount + projectedContributionTotal
+  const values = { pessimistic: 900, baseline: 1500, optimistic: 2000, monteCarloP10: 800, monteCarloP50: median, monteCarloP90: median + 1000 }
   const scenario = { annualReturnUsed: 0.05, projectedEndValue: 1500, projectedGrowthPct: 50 }
   return {
     symbol: 'AAPL', companyName: stock.name, lastActualClose: 159, projectionYears: years,
-    projectionMonths: years * 12, initialAmount, totalInvested: initialAmount, projectedContributionTotal: 0,
+    projectionMonths: years * 12, initialAmount, totalInvested, projectedContributionTotal,
     assumptionsUsed: { source: 'historical', expectedAnnualReturn: 0.05, annualVolatility: 0.2, inflationRate: 0, historyWindowYearsUsed: 5 },
     monthlyChartData: Array.from({ length: years * 12 + 1 }, (_, i) => ({
-      date: new Date(Date.UTC(2026, i, 1)).toISOString().slice(0, 10), investedCapital: initialAmount,
+      date: new Date(Date.UTC(2026, i, 1)).toISOString().slice(0, 10), investedCapital: initialAmount + i * recurringContribution,
       pessimisticValue: 1000 - i, baselineValue: 1000 + i, optimisticValue: 1000 + i * 2,
-      monteCarloP10: 1000 - i * 2, monteCarloP50: 1000 + i, monteCarloP90: 1000 + i * 3,
+      monteCarloP10: 1000 - i * 2, monteCarloP50: initialAmount + (median - initialAmount) * i / (years * 12), monteCarloP90: 1000 + i * 40,
     })),
     deterministicScenarios: { pessimistic: scenario, baseline: scenario, optimistic: scenario },
-    monteCarloSummary: { runs: 1000, p10EndValue: 800, p50EndValue: 1500, p90EndValue: 2100, probabilityOfProfit: 0.8, bestCaseEndValue: 3000, worstCaseEndValue: 500 },
-    nominalEndValues: values, nominalProfitGain: values, nominalGrowthPct: values,
+    monteCarloSummary: { runs: 1000, p10EndValue: 800, p50EndValue: median, p90EndValue: median + 1000, probabilityOfProfit: probability, bestCaseEndValue: median + 2000, worstCaseEndValue: 500 },
+    nominalEndValues: values,
+    nominalProfitGain: { ...values, monteCarloP50: median - totalInvested },
+    nominalGrowthPct: { ...values, monteCarloP50: (median - totalInvested) / totalInvested * 100 },
   }
 }
 
@@ -66,6 +70,7 @@ export async function installFixtures(context, origin) {
   const errors = []
   const calls = []
   const failures = new Map()
+  const simulation = { median: 4651, probability: 0.96 }
   const histories = { alice: [], bob: [] }
   await context.routeWebSocket('**/*', socket => {
     if (new URL(socket.url()).host === new URL(origin).host) return socket.connectToServer()
@@ -118,12 +123,12 @@ export async function installFixtures(context, origin) {
       case '/watchlist/': return send([])
       case '/predict/forecast': return send(forecast(request.postDataJSON()))
       case '/project/long-term': {
-        const result = projection(request.postDataJSON())
+        const result = projection(request.postDataJSON(), simulation)
         if (user) histories[user].push({
           simulationId: user + '-run', userID: user, assetSymbol: 'AAPL', assetName: stock.name,
           projectionYears: result.projectionYears, initialAmount: result.initialAmount, monthlyContribution: 0,
           inflationRate: 0, totalInvested: result.totalInvested, baselineEndValue: 1500, pessimisticEndValue: 900,
-          optimisticEndValue: 2000, baselineGrowthPct: 50, probabilityOfProfit: 0.8, notes: user + ' private note', createdAt: date(0),
+          optimisticEndValue: 2000, baselineGrowthPct: 50, probabilityOfProfit: simulation.probability, notes: user + ' private note', createdAt: date(0),
         })
         return send(result)
       }
@@ -136,5 +141,5 @@ export async function installFixtures(context, origin) {
         return route.abort()
     }
   })
-  return { calls, errors, failures }
+  return { calls, errors, failures, simulation }
 }

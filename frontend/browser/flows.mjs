@@ -22,6 +22,7 @@ after(async () => {
 
 async function open(t, width, theme) {
   const context = await browser.newContext({
+    locale: 'en-US',
     viewport: { width, height: 844 }, reducedMotion: 'reduce', serviceWorkers: 'block',
     hasTouch: width < 600, isMobile: width < 600,
   })
@@ -143,6 +144,44 @@ for (const width of [320, 1440]) {
 }
 
 for (const user of [undefined, 'alice']) {
+  test('median and profit threshold for ' + (user ?? 'guest'), async t => {
+    const { page, simulation } = await open(t, user ? 1440 : 320, 'dark')
+    if (user) {
+      await page.goto(origin + '/login')
+      await login(page, user)
+    }
+    const check = async (median, percent, invested) => {
+      await heading(page, /Portfolio growth/)
+      const summary = page.locator('.projection-summary-sentence')
+      assert.equal(await summary.innerText(),
+        `The median ending value after 10 years is ${median}. In ${percent} of simulations, the portfolio finished above the ${invested} invested.`)
+      const cards = await page.locator('.projection-summary-card').allInnerTexts()
+      assert.match(cards[0], /Median ending value/)
+      assert.ok(cards[0].includes(median))
+      assert.ok(cards[1].includes(percent))
+      assert.ok(cards[1].includes(invested))
+      assert.match(cards[2], /Median gain or loss/)
+      assert.match(await page.locator('.projection-legend').innerText(), /Median value/)
+      assert.match(await page.locator('.projection-chart-wrap .sr-only').textContent(), /median portfolio value/)
+      assert.doesNotMatch(await page.locator('body').textContent(), /most[- ]likely|grows to at least/i)
+      await checkLayout(page, 'dark')
+    }
+    await page.goto(origin + '/instrument/AAPL/project')
+    await check('$4,651', '96%', '$1,000')
+    await page.locator('.projection-chart-wrap .recharts-surface').first().hover()
+    await page.locator('.projection-tooltip').waitFor()
+    assert.match(await page.locator('.projection-tooltip').innerText(), /Median value/)
+    for (const [median, probability, label, percent] of [[800, 0.12, '$800', '12%'], [1000, 0, '$1,000', '0%']]) {
+      Object.assign(simulation, { median, probability })
+      await page.reload()
+      await check(label, percent, '$1,000')
+    }
+    Object.assign(simulation, { median: 2000, probability: 0.47 })
+    await page.getByPlaceholder('0', { exact: true }).fill('10')
+    await page.getByText(/above the \$2,200 invested/).waitFor()
+    await check('$2,000', '47%', '$2,200')
+  })
+
   test('capacity retry and manual recovery for ' + (user ?? 'guest'), async t => {
     const { page, calls, failures } = await open(t, user ? 1440 : 390, 'dark')
     if (user) {
@@ -176,6 +215,8 @@ test('guest results stay temporary and signed-in history follows the active acco
   await heading(page, /Portfolio growth/)
   await page.goto(origin + '/simulation-history')
   await page.getByText('alice private note').waitFor()
+  assert.match(await page.locator('.sim-result-main').innerText(), /Fixed-rate baseline/)
+  assert.match(await page.locator('.sim-result-prob').innerText(), /96%\s+of runs above \$1,000\.00 invested/)
   await checkLayout(page, 'light')
   await button(page, 'alice private note').press('Enter')
   const note = page.getByPlaceholder('Add a note about this simulation…')

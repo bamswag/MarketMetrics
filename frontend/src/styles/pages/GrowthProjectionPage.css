@@ -53,13 +53,13 @@
   box-shadow: var(--panel-shadow);
 }
 
-/* "Most likely outcome" primary card — teal accent (gain) */
+/* Median primary card — teal accent (gain) */
 .projection-summary-card--main-positive {
   border-color: rgb(from var(--green-chart) r g b / 0.22);
   background: var(--surface-positive-tint);
 }
 
-/* "Most likely outcome" primary card — red accent (loss) */
+/* Median primary card — red accent (loss) */
 .projection-summary-card--main-negative {
   border-color: rgb(from var(--red-muted) r g b / 0.22);
   background: var(--surface-negative-tint);

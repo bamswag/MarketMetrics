@@ -227,7 +227,7 @@ function HistoryCard({
       {/* Result band */}
       <div className="sim-card-result">
         <div className="sim-result-main">
-          <span className="sim-result-arrow">→</span>
+          <span className="sim-result-range-label">Fixed-rate baseline</span>
           <span className="sim-result-value">{formatCompact(item.baselineEndValue)}</span>
           <span className={`sim-result-growth ${isGain ? 'sim-result-growth--up' : 'sim-result-growth--down'}`}>
             {formatPct(item.baselineGrowthPct)}
@@ -241,9 +241,9 @@ function HistoryCard({
         </div>
         <div className="sim-result-prob">
           <span className="sim-result-prob-value">
-            {(item.probabilityOfProfit * 100).toFixed(0)}%
+            {item.probabilityOfProfit.toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 2 })}
           </span>
-          <span className="sim-result-prob-label">profit probability</span>
+          <span className="sim-result-prob-label">of runs above {formatCurrency(item.totalInvested)} invested</span>
         </div>
       </div>
 
