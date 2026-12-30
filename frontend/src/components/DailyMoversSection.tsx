@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { useMarketPreferences } from '../app/MarketPreferencesContext'
-import type { Mover, MoversByCategory, MoversResponse } from '../lib/api'
+import type { MoversResponse } from '../lib/api'
 import { assetCategoryLabel, isAssetCategoryEnabled } from '../lib/marketPreferences'
 import { DailyMoverCard, DEFAULT_MOVER_CATEGORIES } from './DailyMoverCard'
 
@@ -11,63 +11,8 @@ type DailyMoversSectionProps = {
   error?: string
   isLoading: boolean
   movers: MoversResponse | null
+  onRetry: () => void
   variant: 'dashboard' | 'landing'
-}
-
-function parseMoverPercentValue(value: string | null | undefined) {
-  if (!value) {
-    return 0
-  }
-
-  const normalizedValue = Number.parseFloat(value.replace('%', '').trim())
-  return Number.isFinite(normalizedValue) ? normalizedValue : 0
-}
-
-function moverPercentValue(mover: Mover) {
-  return parseMoverPercentValue(mover.change_percent)
-}
-
-function moverChangeAmountValue(mover: Mover) {
-  return typeof mover.change_amount === 'number' && Number.isFinite(mover.change_amount)
-    ? mover.change_amount
-    : 0
-}
-
-function sortMoversForDailyCard(
-  items: Mover[],
-  tone: 'positive' | 'negative',
-  usePriceChangeRanking: boolean,
-) {
-  const sortedItems = [...items]
-
-  sortedItems.sort((left, right) => {
-    const leftValue = usePriceChangeRanking
-      ? moverChangeAmountValue(left)
-      : moverPercentValue(left)
-    const rightValue = usePriceChangeRanking
-      ? moverChangeAmountValue(right)
-      : moverPercentValue(right)
-
-    return tone === 'positive' ? rightValue - leftValue : leftValue - rightValue
-  })
-
-  return sortedItems
-}
-
-function sortMoversByCategory(
-  itemsByCategory: MoversByCategory | undefined,
-  tone: 'positive' | 'negative',
-  usePriceChangeRanking: boolean,
-) {
-  if (!itemsByCategory) {
-    return undefined
-  }
-
-  return {
-    stocks: sortMoversForDailyCard(itemsByCategory.stocks, tone, usePriceChangeRanking),
-    crypto: sortMoversForDailyCard(itemsByCategory.crypto, tone, usePriceChangeRanking),
-    etfs: sortMoversForDailyCard(itemsByCategory.etfs, tone, usePriceChangeRanking),
-  } satisfies MoversByCategory
 }
 
 export function DailyMoversSection({
@@ -75,30 +20,10 @@ export function DailyMoversSection({
   error = '',
   isLoading,
   movers,
+  onRetry,
   variant,
 }: DailyMoversSectionProps) {
   const { preferences } = useMarketPreferences()
-  const usePriceChangeRanking = preferences.priceDisplayMode === 'change'
-  const gainers = sortMoversForDailyCard(
-    movers?.gainers ?? [],
-    'positive',
-    usePriceChangeRanking,
-  ).slice(0, 3)
-  const losers = sortMoversForDailyCard(
-    movers?.losers ?? [],
-    'negative',
-    usePriceChangeRanking,
-  ).slice(0, 3)
-  const gainersByCategory = sortMoversByCategory(
-    movers?.gainersByCategory,
-    'positive',
-    usePriceChangeRanking,
-  )
-  const losersByCategory = sortMoversByCategory(
-    movers?.losersByCategory,
-    'negative',
-    usePriceChangeRanking,
-  )
   const visibleCategories = DEFAULT_MOVER_CATEGORIES.filter(({ key }) =>
     isAssetCategoryEnabled(key, preferences.preferredAssetClasses),
   )
@@ -111,14 +36,6 @@ export function DailyMoversSection({
       ? 'daily-movers-section daily-movers-section--landing page-section'
       : 'daily-movers-section daily-movers-section--dashboard'
 
-  const gainersDescription = usePriceChangeRanking
-    ? 'Ranked by the biggest raw daily price gains so you can compare the leaders across stocks, crypto names, and ETFs.'
-    : 'Ranked by the strongest daily move percentage so you can compare the leaders across stocks, crypto names, and ETFs.'
-
-  const losersDescription = usePriceChangeRanking
-    ? 'Ranked by the steepest raw daily price declines so you can compare the weakest names across stocks, crypto, and ETFs.'
-    : 'Ranked by the sharpest daily move percentage drops so you can compare the weakest names across stocks, crypto, and ETFs.'
-
   return (
     <section
       className={sectionClassName}
@@ -126,6 +43,12 @@ export function DailyMoversSection({
       data-scroll-tone="neutral"
     >
       {error ? <p className="error-text">{error}</p> : null}
+      {!isLoading && (error || movers?.partial) ? (
+        <div role="status">
+          {movers?.partial ? <p className="panel-note">Partial data. Some daily movers could not be verified.</p> : null}
+          <button className="ghost-action" onClick={onRetry} type="button">Retry daily movers</button>
+        </div>
+      ) : null}
       {isLoading && !movers ? (
         <p className="empty-state">
           Loading today&apos;s strongest gainers and weakest decliners...
@@ -136,7 +59,7 @@ export function DailyMoversSection({
         <p className="empty-state">Daily movers will appear here once live market data is ready.</p>
       ) : null}
 
-      {movers ? (
+      {movers && (!movers.partial || movers.gainers.length > 0 || movers.losers.length > 0) ? (
         <>
           <div className="daily-movers-columns" data-scroll-stagger>
             <section
@@ -147,8 +70,8 @@ export function DailyMoversSection({
             >
               <div className="daily-mover-panel-header" data-scroll-stagger>
                 <div className="daily-mover-panel-copy" data-scroll-item>
-                  <p className="section-label">Top 3 gainers</p>
-                  <p className="daily-mover-card-description">{gainersDescription}</p>
+                  <p className="section-label">{movers.partial ? 'Available gainers' : 'Top 3 gainers'}</p>
+                  <p className="daily-mover-card-description">Largest daily percentage gains in each asset class.</p>
                 </div>
 
                 {categoryTag ? (
@@ -164,8 +87,8 @@ export function DailyMoversSection({
                     View all gainers
                   </Link>
                 )}
-                categoryItems={gainersByCategory}
-                fallbackItems={gainers}
+                categoryItems={movers.gainersByCategory}
+                fallbackItems={movers.gainers}
                 visibleCategories={visibleCategories}
                 title="Leading today"
                 tone="positive"
@@ -186,8 +109,8 @@ export function DailyMoversSection({
             >
               <div className="daily-mover-panel-header" data-scroll-stagger>
                 <div className="daily-mover-panel-copy" data-scroll-item>
-                  <p className="section-label">Bottom 3 losers</p>
-                  <p className="daily-mover-card-description">{losersDescription}</p>
+                  <p className="section-label">{movers.partial ? 'Available losers' : 'Bottom 3 losers'}</p>
+                  <p className="daily-mover-card-description">Largest daily percentage declines in each asset class.</p>
                 </div>
 
                 {categoryTag ? (
@@ -203,8 +126,8 @@ export function DailyMoversSection({
                     View all losers
                   </Link>
                 )}
-                categoryItems={losersByCategory}
-                fallbackItems={losers}
+                categoryItems={movers.losersByCategory}
+                fallbackItems={movers.losers}
                 visibleCategories={visibleCategories}
                 title="Lagging today"
                 tone="negative"

@@ -24,6 +24,7 @@ type DashboardPageProps = {
   dashboardError: string
   isLoadingDashboard: boolean
   movers: MoversResponse | null
+  onRetryMovers: () => void
   notificationPermission: NotificationPermissionState
   onBulkAction: (payload: BulkAlertActionPayload) => Promise<void>
   onDeleteAlert: (alertId: string) => Promise<void>
@@ -47,6 +48,7 @@ export function DashboardPage({
   dashboardError,
   isLoadingDashboard,
   movers,
+  onRetryMovers,
   notificationPermission,
   onBulkAction,
   onDeleteAlert,
@@ -99,6 +101,7 @@ export function DashboardPage({
           error={dashboardError && !movers && !isLoadingDashboard ? dashboardError : ''}
           isLoading={isLoadingDashboard}
           movers={movers}
+          onRetry={onRetryMovers}
           variant="dashboard"
         />
 

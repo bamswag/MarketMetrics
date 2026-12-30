@@ -6,6 +6,8 @@ from pydantic import BaseModel, Field
 
 from app.schemas.instruments import InstrumentRange
 
+MAX_MOVERS_LIMIT = 30
+
 
 class MoverSparklinePoint(BaseModel):
     date: date
@@ -35,6 +37,7 @@ class MoverCategoryBuckets(BaseModel):
 
 
 class MoversResponse(BaseModel):
+    partial: bool = False
     gainers: List[Mover]
     losers: List[Mover]
     gainersByCategory: MoverCategoryBuckets = Field(default_factory=MoverCategoryBuckets)
@@ -66,6 +69,7 @@ class FeaturedMoverSeriesPoint(BaseModel):
 
 
 class FeaturedMoverResponse(BaseModel):
+    partial: bool = False
     period: FeaturedMoverPeriod
     direction: FeaturedMoverDirection
     asset: FeaturedMoverAsset

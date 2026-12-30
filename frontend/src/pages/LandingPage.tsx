@@ -51,9 +51,10 @@ type LandingPageProps = {
   isLoadingMovers: boolean
   movers: MoversResponse | null
   moversError: string
+  onRetryMovers: () => void
 }
 
-export function LandingPage({ isLoadingMovers, movers, moversError }: LandingPageProps) {
+export function LandingPage({ isLoadingMovers, movers, moversError, onRetryMovers }: LandingPageProps) {
   return (
     <main className="landing-shell">
       <section
@@ -126,6 +127,7 @@ export function LandingPage({ isLoadingMovers, movers, moversError }: LandingPag
           error={moversError}
           isLoading={isLoadingMovers}
           movers={movers}
+          onRetry={onRetryMovers}
           variant="landing"
         />
 

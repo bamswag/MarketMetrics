@@ -5,6 +5,7 @@ from app.core.errors import INTERNAL_ERROR, MARKET_UNAVAILABLE, PublicHTTPExcept
 
 from app.integrations.alpaca.client import AlpacaMarketDataError
 from app.schemas.movers import (
+    MAX_MOVERS_LIMIT,
     FeaturedMoverAsset,
     FeaturedMoverDirection,
     FeaturedMoverPeriod,
@@ -14,7 +15,6 @@ from app.schemas.movers import (
 from app.services.market_overview import get_featured_mover, get_market_movers
 
 router = APIRouter(prefix="/movers", tags=["Movers"])
-MAX_MOVERS_LIMIT = 30
 
 
 @router.get("/featured", response_model=FeaturedMoverResponse)

@@ -1,5 +1,5 @@
 import asyncio
-from datetime import date
+from datetime import date, timedelta
 from unittest.mock import AsyncMock, patch
 
 from app.integrations.alpaca.market_data import (
@@ -8,6 +8,7 @@ from app.integrations.alpaca.market_data import (
     fetch_top_movers,
 )
 from app.schemas.movers import (
+    MAX_MOVERS_LIMIT,
     FeaturedMoverAsset,
     FeaturedMoverDirection,
     FeaturedMoverPeriod,
@@ -217,6 +218,121 @@ class MoversRouteTests(BaseAPITestCase):
         mock_get_market_movers.assert_awaited_once_with(20)
 
 
+class HomepageMoverTests(BaseAPITestCase):
+    def setUp(self):
+        super().setUp()
+        self.universe = {"stocks": ["NVDA", "AAPL"], "crypto": [], "etfs": []}
+        self.history = [(date.today() - timedelta(days=6 - i), 100.0 + i) for i in range(5)]
+        self.options = dict(period=FeaturedMoverPeriod.week, direction=FeaturedMoverDirection.gainer,
+                            asset=FeaturedMoverAsset.all)
+        for name in ("get_dynamic_mover_universe_symbols_by_category", "fetch_snapshots",
+                     "fetch_daily_close_series_batch", "get_daily_close_series_cached",
+                     "fetch_top_movers", "fetch_intraday_close_series"):
+            provider = patch.object(market_overview, name)
+            setattr(self, name, provider.start())
+            self.addCleanup(provider.stop)
+        self.get_dynamic_mover_universe_symbols_by_category.return_value = self.universe
+        self.fetch_snapshots.return_value = {"NVDA": {"price": 130}, "AAPL": {"price": 110}}
+        self.fetch_daily_close_series_batch.return_value = {"NVDA": self.history[:4], "AAPL": self.history}
+        self.get_daily_close_series_cached.side_effect = TimeoutError()
+
+    def test_holiday_week_skips_short_flat_and_invalid_leaders(self):
+        for history in (self.history[:4], [(day, 100) for day, _ in self.history],
+                        self.history[:4] + [(self.history[-1][0], float("inf"))]):
+            with self.subTest(history=history):
+                market_overview._featured_mover_cache.clear()
+                self.fetch_daily_close_series_batch.return_value["NVDA"] = history
+                result = asyncio.run(get_featured_mover(**self.options))
+                self.assertEqual(result.mover.symbol, "AAPL")
+                self.assertEqual(result.mover.change_percent, "10.00%")
+                self.assertEqual([point.close for point in result.historicalSeries], [100, 101, 102, 103, 104])
+                self.assertFalse(result.partial)
+                self.assertIn("chartable", result.title)
+
+    def test_missing_quotes_do_not_cache_partial_or_empty_results(self):
+        self.fetch_snapshots.side_effect = [{}, {"AAPL": {"price": 110}}, {"NVDA": {"price": 130}, "AAPL": {"price": 110}}]
+        self.fetch_daily_close_series_batch.return_value["NVDA"] = self.history
+        empty = asyncio.run(get_featured_mover(**self.options))
+        self.assertIsNone(empty.mover)
+        partial = asyncio.run(get_featured_mover(**self.options))
+        self.assertEqual(partial.mover.symbol, "AAPL")
+        self.assertTrue(empty.partial)
+        self.assertTrue(partial.partial)
+        self.assertNotIn("Top", partial.title)
+        recovered = asyncio.run(get_featured_mover(**self.options))
+        self.assertEqual(recovered.mover.symbol, "NVDA")
+        self.assertFalse(recovered.partial)
+        self.assertIs(asyncio.run(get_featured_mover(**self.options)), recovered)
+
+    def test_weekly_history_failure_and_genuine_empty_are_distinct(self):
+        self.fetch_daily_close_series_batch.return_value = {"AAPL": self.history}
+        partial = asyncio.run(get_featured_mover(**self.options))
+        self.assertTrue(partial.partial)
+        self.assertEqual(partial.mover.symbol, "AAPL")
+        self.fetch_daily_close_series_batch.return_value["NVDA"] = self.history
+        self.fetch_snapshots.return_value = {"NVDA": {"price": 90}, "AAPL": {"price": 95}}
+        empty = asyncio.run(get_featured_mover(**self.options))
+        self.assertFalse(empty.partial)
+        self.assertIsNone(empty.mover)
+        self.assertEqual(empty.historicalSeries, [])
+        self.fetch_snapshots.return_value["NVDA"] = {"price": 130}
+        self.assertEqual(asyncio.run(get_featured_mover(**self.options)).mover.symbol, "NVDA")
+
+    def test_daily_loser_skips_unusable_intraday_leader(self):
+        self.fetch_top_movers.return_value = {"top_losers": [
+            {"symbol": "NVDA", "price": 70, "change_percent": "-30%"},
+            {"symbol": "AAPL", "price": 90, "change_percent": "-10%"},
+        ]}
+        self.fetch_intraday_close_series.side_effect = [self.history[:4], self.history]
+        result = asyncio.run(get_featured_mover(period=FeaturedMoverPeriod.day,
+                             direction=FeaturedMoverDirection.loser, asset=FeaturedMoverAsset.stocks))
+        self.assertEqual(result.mover.symbol, "AAPL")
+        self.assertEqual(result.mover.change_percent, "-10%")
+        self.assertEqual(self.fetch_intraday_close_series.await_count, 2)
+
+    def test_daily_limits_share_eligible_rankings(self):
+        self.universe["stocks"] = [f"S{i}" for i in range(15)]
+        self.fetch_top_movers.side_effect = lambda symbols, **kw: {
+            "top_gainers": [{"symbol": s, "price": 110, "change_percent": f"{20-i}%"}
+                            for i, s in enumerate(symbols[:kw["top_n"]])],
+            "top_losers": [],
+        }
+        self.fetch_daily_close_series_batch.return_value = {
+            symbol: self.history if i >= 9 else self.history[:4] for i, symbol in enumerate(self.universe["stocks"])
+        }
+        with patch("app.services.chart_readiness.get_symbol_metadata", return_value={"tradable": True}):
+            home = asyncio.run(get_market_movers(limit=3))
+            board = asyncio.run(get_market_movers(limit=10))
+        self.assertEqual([m.symbol for m in home.gainers], ["S9", "S10", "S11"])
+        self.assertEqual(home.gainers, board.gainers[:3])
+        self.assertEqual(home.gainersByCategory.stocks, board.gainersByCategory.stocks[:3])
+        self.assertEqual(len(board.gainers), 6)
+        self.fetch_daily_close_series_batch.assert_awaited_once()
+
+    def test_failed_category_keeps_other_daily_results_and_is_retryable(self):
+        self.universe["etfs"] = ["QQQ"]
+        self.fetch_top_movers.side_effect = [
+            {"top_gainers": [{"symbol": "AAPL", "price": 110, "change_percent": "10%"}]},
+            {}, TimeoutError(),
+        ]
+        result = asyncio.run(get_market_movers(3))
+        self.assertTrue(result.partial)
+        self.assertEqual([m.symbol for m in result.gainers], ["AAPL"])
+        self.assertFalse(market_overview._movers_cache)
+
+    def test_daily_empty_does_not_block_recovery(self):
+        self.fetch_top_movers.return_value = {"top_gainers": [], "top_losers": []}
+        empty = asyncio.run(get_market_movers(3))
+        self.assertFalse(empty.partial)
+        self.assertEqual(empty.gainers, [])
+        self.assertFalse(market_overview._movers_cache)
+        self.fetch_top_movers.side_effect = [
+            {"top_gainers": [{"symbol": "AAPL", "price": 110, "change_percent": "10%"}]},
+            {}, {},
+        ]
+        self.assertEqual(asyncio.run(get_market_movers(3)).gainers[0].symbol, "AAPL")
+
+
 class MoversServiceTests(BaseAPITestCase):
     @patch("app.services.market_overview.fetch_daily_close_series_batch", new_callable=AsyncMock)
     @patch("app.services.market_overview.get_daily_close_series_cached", new_callable=AsyncMock)
@@ -309,7 +425,7 @@ class MoversServiceTests(BaseAPITestCase):
         self.assertEqual(payload.source, "alpaca")
         self.assertEqual(mock_fetch_top_movers.await_count, 3)
         awaited_args = mock_fetch_top_movers.await_args_list[0]
-        self.assertEqual(awaited_args.kwargs["top_n"], 9)
+        self.assertEqual(awaited_args.kwargs["top_n"], MAX_MOVERS_LIMIT * 3)
         self.assertIn("asset_class_map", awaited_args.kwargs)
         self.assertEqual(awaited_args.kwargs["asset_class_map"].get("BTC/USD"), "crypto")
 
@@ -372,7 +488,8 @@ class MoversServiceTests(BaseAPITestCase):
         self.assertEqual(len(payload.losers), 2)
         bac = next((item for item in payload.losers if item.symbol == "BAC"), None)
         self.assertIsNone(bac)
-        self.assertNotIn(3, market_overview._movers_cache)
+        self.assertTrue(payload.partial)
+        self.assertFalse(market_overview._movers_cache)
         mock_fetch_top_movers.side_effect = [
             {"top_gainers": [], "top_losers": [{"symbol": "BAC", "price": 37.54, "change_percent": "-2.37%"}]},
             {"top_gainers": [], "top_losers": []},
@@ -382,7 +499,8 @@ class MoversServiceTests(BaseAPITestCase):
         mock_get_daily_close_series_cached.return_value = mock_fetch_daily_close_series_batch.return_value["INTC"]
         recovered = asyncio.run(get_market_movers(limit=3))
         self.assertEqual(recovered.losers[0].symbol, "BAC")
-        self.assertIn(3, market_overview._movers_cache)
+        self.assertFalse(recovered.partial)
+        self.assertIn(MAX_MOVERS_LIMIT, market_overview._movers_cache)
 
     @patch("app.services.market_overview.fetch_intraday_close_series", new_callable=AsyncMock)
     @patch("app.services.market_overview.fetch_top_movers", new_callable=AsyncMock)
@@ -632,6 +750,14 @@ class AlpacaBatchHistoryTests(BaseAPITestCase):
 
 
 class AlpacaTopMoversRankingTests(BaseAPITestCase):
+    @patch("app.integrations.alpaca.market_data.fetch_snapshots")
+    def test_missing_snapshot_is_partial_but_flat_prices_are_complete(self, snapshots):
+        snapshots.return_value = {"AAPL": {"price": 100, "change": 0, "changePercent": "0%"}}
+        partial = asyncio.run(fetch_top_movers(["AAPL", "NVDA"]))
+        self.assertFalse(partial["complete"])
+        self.assertEqual(partial["top_gainers"], [])
+        self.assertTrue(asyncio.run(fetch_top_movers(["AAPL"]))["complete"])
+
     @patch("app.integrations.alpaca.market_data.fetch_snapshots", new_callable=AsyncMock)
     def test_fetch_top_movers_only_returns_negative_entries_for_losers_and_sorts_them(
         self,

@@ -70,7 +70,8 @@ export async function installFixtures(context, origin) {
   const errors = []
   const calls = []
   const failures = new Map()
-  const featured = { emptyWeek: false }
+  const featured = { emptyWeek: false, partial: false, fail: false }
+  const daily = { partial: false }
   const simulation = { median: 4651, probability: 0.96 }
   const histories = { alice: [], bob: [] }
   await context.routeWebSocket('**/*', socket => {
@@ -129,17 +130,20 @@ export async function installFixtures(context, origin) {
         })
       case '/instruments/AAPL': return send({ ...instrument, range: url.searchParams.get('range') })
       case '/instruments/similar/AAPL': return send({ symbol: 'AAPL', results: [] })
-      case '/movers/': return send({ gainers: gainersByCategory.stocks, losers: losersByCategory.stocks, gainersByCategory, losersByCategory, source: 'fixture' })
+      case '/movers/': return send({ gainers: gainersByCategory.stocks, losers: losersByCategory.stocks, gainersByCategory, losersByCategory, source: 'fixture', partial: daily.partial })
       case '/movers/featured': {
         const selection = Object.fromEntries(url.searchParams)
         calls.at(-1).featured = selection
+        if (featured.fail) {
+          return route.fulfill({ status: 502, headers, json: { detail: 'Market data unavailable' } })
+        }
         const empty = featured.emptyWeek && selection.period === 'week'
         const mover = selection.direction === 'loser'
           ? { ...stock, symbol: 'MSFT', name: 'Microsoft', change_percent: '-2%', change_amount: -3 }
           : stock
         return send({
           ...selection, title: selection.direction === 'loser' ? 'Top loser' : 'Top gainer',
-          mover: empty ? null : mover, historicalSeries: empty ? [] : series, source: 'fixture',
+          mover: empty ? null : mover, historicalSeries: empty ? [] : series, source: 'fixture', partial: featured.partial,
         })
       }
       case '/alerts/': return send({ activeAlerts: [], pausedAlerts: [], triggeredAlerts: [], totalCount: 0 })
@@ -164,5 +168,5 @@ export async function installFixtures(context, origin) {
         return route.abort()
     }
   })
-  return { calls, errors, failures, simulation, featured }
+  return { calls, errors, failures, simulation, featured, daily }
 }

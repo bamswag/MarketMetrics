@@ -133,11 +133,6 @@ function CompactSelect<T extends string>({
 function FeaturedMoverSkeleton() {
   return (
     <div className="hero-gainer-skeleton">
-      <div className="featured-mover-controls" aria-hidden="true">
-        <div className="skeleton-line" style={{ width: '120px', height: '36px', borderRadius: '14px' }} />
-        <div className="skeleton-line" style={{ width: '128px', height: '36px', borderRadius: '14px' }} />
-        <div className="skeleton-line" style={{ width: '132px', height: '36px', borderRadius: '14px' }} />
-      </div>
       <div className="hero-gainer-skeleton-body">
         <div className="skeleton-logo" />
         <div className="skeleton-lines">
@@ -154,6 +149,7 @@ function FeaturedMoverSkeleton() {
 export function FeaturedMoverCard({ onDirectionChange }: FeaturedMoverCardProps) {
   const { preferences } = useMarketPreferences()
   const [selection, setSelection] = useState<FeaturedMoverSelection>(DEFAULT_SELECTION)
+  const [attempt, setAttempt] = useState(0)
   const [featured, setFeatured] = useState<FeaturedMoverResponse | null>(null)
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(true)
@@ -213,7 +209,7 @@ export function FeaturedMoverCard({ onDirectionChange }: FeaturedMoverCardProps)
       cancelled = true
       abortController.abort()
     }
-  }, [selection])
+  }, [selection, attempt])
 
   const activeFeatured =
     featured &&
@@ -235,6 +231,14 @@ export function FeaturedMoverCard({ onDirectionChange }: FeaturedMoverCardProps)
   )
   const xAxisTicks = useMemo(() => buildTimeTicks(chartData, viewportWidth), [chartData, viewportWidth])
   const title = activeFeatured?.title ?? buildTitle(selection)
+  let notice = error
+  if (!notice && activeFeatured?.partial) {
+    notice = mover ? 'Partial data. Some movers could not be verified.' : 'Featured data is temporarily unavailable.'
+  } else if (!notice && !mover) {
+    notice = 'No featured mover is available for this selection yet.'
+  } else if (!notice && !chartData.length) {
+    notice = 'Chart data is unavailable for this selection.'
+  }
   const isLoser = selection.direction === 'loser'
   const accentColor = isLoser ? 'var(--brand-red)' : 'var(--brand-green)'
   const accentFill = isLoser ? 'rgb(from var(--brand-red) r g b / 0.16)' : 'rgb(from var(--brand-green) r g b / 0.16)'
@@ -249,7 +253,7 @@ export function FeaturedMoverCard({ onDirectionChange }: FeaturedMoverCardProps)
       data-theme-glare
     >
       <p className="section-label" data-scroll-reveal="rise">
-        {title}
+        {mover ? title : 'Featured mover'}
       </p>
 
       <div className="featured-mover-controls" data-scroll-stagger>
@@ -274,10 +278,13 @@ export function FeaturedMoverCard({ onDirectionChange }: FeaturedMoverCardProps)
       </div>
 
       {isLoading && !activeFeatured ? <FeaturedMoverSkeleton /> : null}
-      {!isLoading && error ? <p className="error-text">{error}</p> : null}
-
-      {!isLoading && !error && activeFeatured && !mover ? (
-        <p className="empty-state">No featured mover is available for this selection yet.</p>
+      {!isLoading && notice ? (
+        <div className="featured-mover-status" role="status">
+          <p className={error ? 'error-text' : 'panel-note'}>{notice}</p>
+          <button className="ghost-action" type="button" onClick={() => setAttempt(value => value + 1)}>
+            Retry featured mover
+          </button>
+        </div>
       ) : null}
 
       {!isLoading && !error && activeFeatured && mover ? (
@@ -379,11 +386,7 @@ export function FeaturedMoverCard({ onDirectionChange }: FeaturedMoverCardProps)
                 </AreaChart>
               </ResponsiveContainer>
             </div>
-          ) : (
-            <div className="featured-mover-chart-empty" data-scroll-item>
-              <p className="empty-state">Chart data is unavailable for this selection.</p>
-            </div>
-          )}
+          ) : null}
 
           <div className="hero-gainer-footer" data-scroll-item>
             <div className="hero-gainer-price-block">

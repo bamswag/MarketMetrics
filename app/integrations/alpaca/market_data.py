@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -665,8 +666,9 @@ async def fetch_top_movers(
     *,
     top_n: int = 5,
     asset_class_map: Optional[Dict[str, str]] = None,
-) -> Dict[str, List[Dict[str, Any]]]:
-    snapshots = await fetch_snapshots(symbols, asset_class_map=asset_class_map)
+) -> Dict[str, Any]:
+    requested = list(dict.fromkeys(_normalize_symbol(symbol) for symbol in symbols if symbol))
+    snapshots = await fetch_snapshots(requested, asset_class_map=asset_class_map)
 
     movers: List[Dict[str, Any]] = []
     for symbol, snapshot in snapshots.items():
@@ -674,7 +676,9 @@ async def fetch_top_movers(
         change = snapshot.get("change")
         change_percent = snapshot.get("changePercent")
         change_percent_value = _change_percent_value(change_percent)
-        if price is None or change is None or change_percent is None or change_percent_value is None:
+        if price is None or change is None or change_percent_value is None:
+            continue
+        if price <= 0 or not all(math.isfinite(value) for value in (price, change, change_percent_value)):
             continue
         movers.append(
             {
@@ -707,6 +711,7 @@ async def fetch_top_movers(
         }
 
     return {
+        "complete": len(movers) == len(requested),
         "top_gainers": [_public_shape(item) for item in gainers[:top_n]],
         "top_losers": [_public_shape(item) for item in losers[:top_n]],
     }

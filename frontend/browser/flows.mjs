@@ -33,6 +33,7 @@ async function open(t, width, theme) {
   page.on('pageerror', error => fixture.errors.push(error.message))
   page.on('console', message => {
     if (message.type() !== 'error') return
+    if (fixture.featured.fail && message.text().includes('502') && message.location().url.includes('/movers/featured')) return
     // Chromium logs the two deliberately injected capacity rejections.
     if (message.text().includes('429') && fixture.failures.has(new URL(message.location().url).pathname)) return
     fixture.errors.push(message.text())
@@ -171,6 +172,54 @@ test('empty weekly selection recovers when switching to a populated period', asy
   await card.getByText(/AAPL month chart/).waitFor({ state: 'attached' })
   await card.locator('path.recharts-area-curve').waitFor()
   assert.equal(await card.getByText(/No featured mover/).count(), 0)
+})
+
+for (const width of [320, 1440]) {
+  test('homepage mover retry and partial data at ' + width, async t => {
+    const { page, featured, daily, calls } = await open(t, width, 'dark')
+    featured.emptyWeek = true
+    daily.partial = true
+    await page.goto(origin + '/')
+    const card = page.locator('.featured-mover-shell')
+    const board = page.locator('.daily-movers-section')
+    await card.getByText(/No featured mover/).waitFor()
+    await board.getByText(/Partial data/).waitFor()
+    const controls = card.locator('select')
+    assert.equal(await controls.count(), 3)
+    const rows = await controls.evaluateAll(elements => new Set(elements.map(el => el.offsetTop)).size)
+    assert.equal(rows, 1)
+    await checkLayout(page, 'dark')
+    featured.emptyWeek = false
+    featured.partial = true
+    await button(card, 'Retry featured mover').click()
+    await card.getByText(/Partial data/).waitFor()
+    await card.locator('path.recharts-area-curve').waitFor()
+    featured.partial = false
+    await button(card, 'Retry featured mover').click()
+    await card.getByText(/Partial data/).waitFor({ state: 'hidden' })
+    await card.locator('path.recharts-area-curve').waitFor()
+    assert.equal(calls.filter(call => call.featured).length, 3)
+    daily.partial = false
+    await button(board, 'Retry daily movers').click()
+    await board.getByText(/Partial data/).waitFor({ state: 'hidden' })
+    assert.equal(calls.filter(call => call.path === '/movers/').length, 2)
+    await link(board, 'View all gainers').click()
+    await page.getByRole('tab', { name: 'Crypto' }).click()
+    await page.locator('.mover-card-symbol').first().waitFor()
+    assert.deepEqual(await page.locator('.mover-card-symbol').allInnerTexts(), ['BTC/USD', 'ETH/USD', 'AVAX/USD'])
+  })
+}
+
+test('featured failure is distinct from empty and recovers without changing filters', async t => {
+  const { page, featured } = await open(t, 390, 'light')
+  featured.fail = true
+  await page.goto(origin + '/')
+  const card = page.locator('.featured-mover-shell')
+  await card.getByText('Market data unavailable').waitFor()
+  assert.equal(await card.getByText(/No featured mover/).count(), 0)
+  featured.fail = false
+  await button(card, 'Retry featured mover').click()
+  await card.getByText(/AAPL week chart/).waitFor({ state: 'attached' })
 })
 
 test('exact search opens the matching chart rather than a fuzzy alternative', async t => {

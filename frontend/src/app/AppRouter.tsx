@@ -319,6 +319,7 @@ function AppContent() {
   const [isLoadingDashboard, setIsLoadingDashboard] = useState(false)
   const [isLoadingCurrentUser, setIsLoadingCurrentUser] = useState(() => Boolean(token))
   const [landingMovers, setLandingMovers] = useState<MoversResponse | null>(null)
+  const [moversAttempt, setMoversAttempt] = useState(0)
   const [landingMoversError, setLandingMoversError] = useState('')
   const [isLoadingLandingMovers, setIsLoadingLandingMovers] = useState(false)
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermissionState>(
@@ -481,7 +482,7 @@ function AppContent() {
     return () => {
       cancelled = true
     }
-  }, [token])
+  }, [token, moversAttempt])
 
   useEffect(() => {
     if (!token) {
@@ -534,7 +535,7 @@ function AppContent() {
         }
 
         const nextData: DashboardData = { movers, watchlist, alerts }
-        dashboardCache = {
+        dashboardCache = movers.partial ? null : {
           token,
           expiresAt: Date.now() + DASHBOARD_CACHE_TTL_MS,
           data: nextData,
@@ -569,7 +570,12 @@ function AppContent() {
       cancelled = true
       abortController.abort()
     }
-  }, [token])
+  }, [token, moversAttempt])
+
+  function retryMovers() {
+    dashboardCache = null
+    setMoversAttempt(current => current + 1)
+  }
 
   function updateDashboardDataCache(
     activeToken: string,
@@ -1410,6 +1416,7 @@ function AppContent() {
                   isLoadingMovers={isLoadingLandingMovers}
                   movers={landingMovers}
                   moversError={landingMoversError}
+                  onRetryMovers={retryMovers}
                 />
               </>
             )
@@ -1546,6 +1553,7 @@ function AppContent() {
                   dashboardError={dashboardError}
                   isLoadingDashboard={isLoadingDashboard}
                   movers={dashboardData.movers}
+                  onRetryMovers={retryMovers}
                   notificationPermission={notificationPermission}
                   onBulkAction={handleBulkAlertAction}
                   onDeleteAlert={handleDeleteAlert}

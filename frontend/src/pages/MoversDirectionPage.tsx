@@ -16,7 +16,6 @@ type MoversDirectionPageProps = {
 }
 
 type MoversPageConfig = {
-  cardSubtitle: string
   cardTitle: string
   copy: string
   eyebrow: string
@@ -32,7 +31,6 @@ const MAX_MOVERS_LIMIT = 30
 
 const PAGE_CONFIG: Record<MoversDirection, MoversPageConfig> = {
   gainers: {
-    cardSubtitle: 'Top 10 gainers',
     cardTitle: 'The strongest names by asset class',
     copy:
       'A focused read on the biggest positive daily movers across stocks, crypto, and ETFs, grouped so you can compare leadership inside each asset class.',
@@ -43,7 +41,6 @@ const PAGE_CONFIG: Record<MoversDirection, MoversPageConfig> = {
     tone: 'positive',
   },
   losers: {
-    cardSubtitle: 'Top 10 losers',
     cardTitle: 'The weakest names by asset class',
     copy:
       'A focused read on the sharpest negative daily movers across stocks, crypto, and ETFs, grouped so you can compare weakness inside each asset class.',
@@ -64,6 +61,7 @@ export function MoversDirectionPage({ direction, token }: MoversDirectionPagePro
   const [error, setError] = useState('')
   const [limit, setLimit] = useState(INITIAL_MOVERS_LIMIT)
   const [requestedLimit, setRequestedLimit] = useState(INITIAL_MOVERS_LIMIT)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     const abortController = new AbortController()
@@ -118,7 +116,7 @@ export function MoversDirectionPage({ direction, token }: MoversDirectionPagePro
       cancelled = true
       abortController.abort()
     }
-  }, [direction, requestedLimit])
+  }, [direction, requestedLimit, attempt])
 
   useEffect(() => {
     setActiveCategory('all')
@@ -155,7 +153,7 @@ export function MoversDirectionPage({ direction, token }: MoversDirectionPagePro
     const items: Mover[] = []
     const seen = new Set<string>()
 
-    for (const { key } of categoriesWithData.length > 0 ? categoriesWithData : DEFAULT_MOVER_CATEGORIES) {
+    for (const { key } of visibleCategories) {
       for (const item of categoryItems?.[key] ?? []) {
         const dedupeKey = `${key}:${item.symbol}`
         if (seen.has(dedupeKey)) {
@@ -170,12 +168,10 @@ export function MoversDirectionPage({ direction, token }: MoversDirectionPagePro
       return items
     }
 
-    return fallbackItems
-  }, [categoriesWithData, categoryItems, fallbackItems])
+    return !categoryItems && activeCategory === 'all' ? fallbackItems : []
+  }, [visibleCategories, categoryItems, activeCategory, fallbackItems])
 
-  const hasMoverData =
-    visibleCategories.some(({ key }) => (categoryItems?.[key].length ?? 0) > 0)
-    || fallbackItems.length > 0
+  const hasMoverData = loadedItems.length > 0
 
   const strongestMover = useMemo(() => {
     if (loadedItems.length === 0) {
@@ -203,7 +199,7 @@ export function MoversDirectionPage({ direction, token }: MoversDirectionPagePro
   }, [direction, loadedItems])
 
   const totalLoadedItems = loadedItems.length
-  const categoryCount = categoriesWithData.length || visibleCategories.length
+  const categoryCount = hasMoverData ? visibleCategories.length : 0
   const categoryTag =
     visibleCategories.length > 0
       ? visibleCategories.map(({ key }) => assetCategoryLabel(key)).join(' + ')
@@ -228,7 +224,7 @@ export function MoversDirectionPage({ direction, token }: MoversDirectionPagePro
           <p className="movers-direction-copy">{config.copy}</p>
 
           <div className="dashboard-tag-row">
-            <span className="dashboard-tag">Top {limit} per category</span>
+            <span className="dashboard-tag">{movers?.partial ? 'Up to' : 'Top'} {limit} per category</span>
             <span className="dashboard-tag">Stocks + Crypto + ETFs</span>
             <span className="dashboard-tag">Latest daily move %</span>
           </div>
@@ -298,6 +294,14 @@ export function MoversDirectionPage({ direction, token }: MoversDirectionPagePro
         </div>
 
         {error ? <p className="error-text">{error}</p> : null}
+        {!isLoading && !isLoadingMore && (error || movers?.partial) ? (
+          <div role="status">
+            {movers?.partial ? <p className="panel-note">Partial data. Some daily movers could not be verified.</p> : null}
+            <button className="ghost-action" onClick={() => setAttempt(value => value + 1)} type="button">
+              Retry daily movers
+            </button>
+          </div>
+        ) : null}
         {isLoading && !movers ? (
           <p className="empty-state">
             Loading today&apos;s {direction} across stocks, crypto, and ETFs...
@@ -310,9 +314,9 @@ export function MoversDirectionPage({ direction, token }: MoversDirectionPagePro
           </p>
         ) : null}
 
-        {!error && !isLoading && !hasMoverData ? (
+        {!error && !isLoading && !hasMoverData && !movers?.partial ? (
           <p className="empty-state movers-direction-empty">
-            Daily mover data is available, but there are no {direction} to show right now.
+            No {direction} are available for this selection right now.
           </p>
         ) : null}
 
@@ -322,7 +326,7 @@ export function MoversDirectionPage({ direction, token }: MoversDirectionPagePro
             className="movers-direction-card"
             countTarget={limit}
             description={config.copy}
-            eyebrow={config.cardSubtitle}
+            eyebrow={movers.partial ? `Available ${direction}` : `Top ${limit} ${direction}`}
             fallbackItems={fallbackItems}
             itemLimit={limit}
             tagLabel={categoryTag}

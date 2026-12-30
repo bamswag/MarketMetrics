@@ -205,6 +205,7 @@ export type MoversByCategory = {
 }
 
 export type MoversResponse = {
+  partial?: boolean
   gainers: Mover[]
   losers: Mover[]
   gainersByCategory?: MoversByCategory
@@ -223,6 +224,7 @@ export type FeaturedMoverSelection = {
 }
 
 export type FeaturedMoverResponse = {
+  partial?: boolean
   period: FeaturedMoverPeriod
   direction: FeaturedMoverDirection
   asset: FeaturedMoverAsset
@@ -924,20 +926,26 @@ export async function fetchFeaturedMover(
       signal,
     })
     const payload = await parseResponse<FeaturedMoverResponse>(response)
-    featuredMoverCache.set(key, {
-      expiresAt: Date.now() + FEATURED_MOVER_CACHE_TTL_MS,
-      payload,
-    })
-    pruneFeaturedMoverCache()
+    if (!signal?.aborted && !payload.partial && payload.mover && payload.historicalSeries.length > 0) {
+      featuredMoverCache.set(key, {
+        expiresAt: Date.now() + FEATURED_MOVER_CACHE_TTL_MS,
+        payload,
+      })
+    }
     return payload
   })()
 
   featuredMoverInflight.set(key, requestPromise)
+  const clearRequest = () => {
+    if (featuredMoverInflight.get(key) === requestPromise) featuredMoverInflight.delete(key)
+  }
+  signal?.addEventListener('abort', clearRequest, { once: true })
 
   try {
     return await requestPromise
   } finally {
-    featuredMoverInflight.delete(key)
+    signal?.removeEventListener('abort', clearRequest)
+    clearRequest()
   }
 }
 
