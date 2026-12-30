@@ -12,6 +12,7 @@ from app.schemas.movers import (
     FeaturedMoverDirection,
     FeaturedMoverPeriod,
 )
+from app.services import market_overview
 from app.services.market_overview import get_featured_mover, get_market_movers
 
 try:
@@ -321,6 +322,11 @@ class MoversServiceTests(BaseAPITestCase):
         mock_get_daily_close_series_cached,
         mock_fetch_daily_close_series_batch,
     ):
+        universe = {"stocks": ["NVDA", "META", "MSFT", "INTC", "BAC", "DIS"], "crypto": [], "etfs": []}
+        provider = patch("app.services.market_overview.get_dynamic_mover_universe_symbols_by_category",
+                         return_value=universe)
+        provider.start()
+        self.addCleanup(provider.stop)
         mock_fetch_top_movers.side_effect = [
             {
                 "top_gainers": [
@@ -366,6 +372,17 @@ class MoversServiceTests(BaseAPITestCase):
         self.assertEqual(len(payload.losers), 2)
         bac = next((item for item in payload.losers if item.symbol == "BAC"), None)
         self.assertIsNone(bac)
+        self.assertNotIn(3, market_overview._movers_cache)
+        mock_fetch_top_movers.side_effect = [
+            {"top_gainers": [], "top_losers": [{"symbol": "BAC", "price": 37.54, "change_percent": "-2.37%"}]},
+            {"top_gainers": [], "top_losers": []},
+            {"top_gainers": [], "top_losers": []},
+        ]
+        mock_get_daily_close_series_cached.side_effect = None
+        mock_get_daily_close_series_cached.return_value = mock_fetch_daily_close_series_batch.return_value["INTC"]
+        recovered = asyncio.run(get_market_movers(limit=3))
+        self.assertEqual(recovered.losers[0].symbol, "BAC")
+        self.assertIn(3, market_overview._movers_cache)
 
     @patch("app.services.market_overview.fetch_intraday_close_series", new_callable=AsyncMock)
     @patch("app.services.market_overview.fetch_top_movers", new_callable=AsyncMock)
@@ -401,23 +418,27 @@ class MoversServiceTests(BaseAPITestCase):
             (date(2026, 4, 17), 502.11),
         ]
 
-        payload = asyncio.run(
-            get_featured_mover(
-                period=FeaturedMoverPeriod.day,
-                direction=FeaturedMoverDirection.gainer,
-                asset=FeaturedMoverAsset.etfs,
-            )
-        )
+        options = {
+            "period": FeaturedMoverPeriod.day,
+            "direction": FeaturedMoverDirection.gainer,
+            "asset": FeaturedMoverAsset.etfs,
+        }
+        mock_fetch_intraday_close_series.side_effect = [TimeoutError(), mock_fetch_intraday_close_series.return_value]
+        unavailable = asyncio.run(get_featured_mover(**options))
+        self.assertIsNone(unavailable.mover)
+        payload = asyncio.run(get_featured_mover(**options))
+        self.assertIs(asyncio.run(get_featured_mover(**options)), payload)
 
         self.assertEqual(payload.title, "Top ETF gainer today")
         self.assertIsNotNone(payload.mover)
         self.assertEqual(payload.mover.symbol, "QQQ")
         self.assertEqual(len(payload.historicalSeries), 5)
-        mock_fetch_top_movers.assert_awaited_once()
+        self.assertEqual(mock_fetch_top_movers.await_count, 2)
         awaited_kwargs = mock_fetch_top_movers.await_args.kwargs
         self.assertEqual(awaited_kwargs["top_n"], 1)
         self.assertEqual(awaited_kwargs["asset_class_map"]["QQQ"], "us_equity")
-        mock_fetch_intraday_close_series.assert_awaited_once_with("QQQ", asset_class="us_equity")
+        self.assertEqual(mock_fetch_intraday_close_series.await_count, 2)
+        mock_fetch_intraday_close_series.assert_awaited_with("QQQ", asset_class="us_equity")
 
     @patch("app.services.market_overview.fetch_daily_close_series_batch", new_callable=AsyncMock)
     @patch("app.services.market_overview.fetch_snapshots", new_callable=AsyncMock)

@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Union
 
 from app.integrations.alpaca.market_data import (
+    AlpacaMarketDataError,
     fetch_daily_close_series_batch,
     fetch_intraday_close_series,
     fetch_snapshots,
@@ -172,15 +173,22 @@ def _build_featured_series(
     return series
 
 
+def _confirmed_no_history(exc: Exception) -> bool:
+    return isinstance(exc, AlpacaMarketDataError) and str(exc) in (
+        "No historical bar data is available for that symbol.",
+        "No intraday bar data is available for that symbol.",
+    )
+
+
 async def _rank_period_candidates(
     symbols: List[str],
     *,
     window_days: int,
     direction: FeaturedMoverDirection,
     asset_class_map: Dict[str, str],
-) -> List[Dict[str, Any]]:
+) -> tuple[List[Dict[str, Any]], bool]:
     if not symbols:
-        return []
+        return [], True
 
     start_date = date.today() - timedelta(days=window_days - 1)
     end_date = date.today()
@@ -201,8 +209,10 @@ async def _rank_period_candidates(
         snapshots = await fetch_snapshots(symbols, asset_class_map=asset_class_map)
         history_map = {}
     semaphore = asyncio.Semaphore(8)
+    complete = True
 
     async def evaluate(symbol: str) -> Optional[Dict[str, Any]]:
+        nonlocal complete
         snapshot = snapshots.get(symbol)
         price = _to_float(snapshot.get("price") if snapshot else None)
         if price is None:
@@ -217,7 +227,9 @@ async def _rank_period_candidates(
                         start=start_date,
                         end=end_date,
                     )
-                except Exception:
+                except Exception as exc:
+                    if not _confirmed_no_history(exc):
+                        complete = False
                     return None
 
         if not history:
@@ -258,12 +270,12 @@ async def _rank_period_candidates(
         key=lambda item: item["change_percent_value"],
         reverse=direction == FeaturedMoverDirection.gainer,
     )
-    return ranked
+    return ranked, complete
 
 
 async def _load_sparkline_map(
     items: List[Dict[str, Any]],
-) -> tuple[Dict[str, List[MoverSparklinePoint]], Dict[str, ChartReadinessMetadata]]:
+) -> tuple[Dict[str, List[MoverSparklinePoint]], Dict[str, ChartReadinessMetadata], bool]:
     seen: set[str] = set()
     symbols: List[str] = []
     for item in items:
@@ -298,16 +310,23 @@ async def _load_sparkline_map(
                         start=end_date - timedelta(days=182),
                         end=end_date,
                     )
-                except Exception:
-                    return symbol, []
+                except Exception as exc:
+                    if _confirmed_no_history(exc):
+                        return symbol, []
+                    return symbol, None
 
         for symbol, history in await asyncio.gather(*(load_one(symbol) for symbol in missing)):
-            history_map[symbol] = history
+            if history is None:
+                history_map.pop(symbol, None)
+            else:
+                history_map[symbol] = history
 
     sparkline_map: Dict[str, List[MoverSparklinePoint]] = {}
     readiness_map: Dict[str, ChartReadinessMetadata] = {}
     for symbol in symbols:
-        history = history_map.get(symbol, [])
+        history = history_map.get(symbol)
+        if history is None:
+            continue
         sparkline_map[symbol] = [
             MoverSparklinePoint(date=point_date, close=close)
             for point_date, close in history[-SPARKLINE_POINTS:]
@@ -317,7 +336,7 @@ async def _load_sparkline_map(
             history,
             end_date=end_date,
         )
-    return sparkline_map, readiness_map
+    return sparkline_map, readiness_map, len(readiness_map) == len(symbols)
 
 
 def _build_metadata_map(items: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
@@ -435,7 +454,7 @@ def _build_category_buckets(
     )
 
 
-async def _build_market_movers(limit: int) -> MoversResponse:
+async def _build_market_movers(limit: int) -> tuple[MoversResponse, bool]:
     mover_universe_by_category = await get_dynamic_mover_universe_symbols_by_category()
     mover_universe = [
         symbol
@@ -469,10 +488,10 @@ async def _build_market_movers(limit: int) -> MoversResponse:
             for item in category_results.get(category, {}).get(result_key) or []
         ],
     ]
-    sparkline_map, readiness_map = await _load_sparkline_map(mover_items)
+    sparkline_map, readiness_map, complete = await _load_sparkline_map(mover_items)
     metadata_map = _build_metadata_map(mover_items)
 
-    return MoversResponse(
+    payload = MoversResponse(
         gainers=_parse_movers(overall_gainers, sparkline_map, metadata_map, readiness_map)[:limit],
         losers=_parse_movers(overall_losers, sparkline_map, metadata_map, readiness_map)[:limit],
         gainersByCategory=_build_category_buckets(
@@ -493,13 +512,14 @@ async def _build_market_movers(limit: int) -> MoversResponse:
         ),
         source="alpaca",
     )
+    return payload, complete
 
 
 async def _build_featured_mover_response(
     period: FeaturedMoverPeriod,
     direction: FeaturedMoverDirection,
     asset: FeaturedMoverAsset,
-) -> FeaturedMoverResponse:
+) -> tuple[FeaturedMoverResponse, bool]:
     mover_universe_by_category = await get_dynamic_mover_universe_symbols_by_category()
     categories = _categories_for_asset(asset)
     symbols = [
@@ -511,6 +531,7 @@ async def _build_featured_mover_response(
     title = _featured_mover_title(period, direction, asset)
 
     featured_item: Optional[Dict[str, Any]] = None
+    complete = True
     if period == FeaturedMoverPeriod.day:
         ranked = await fetch_top_movers(
             symbols,
@@ -525,7 +546,7 @@ async def _build_featured_mover_response(
         featured_item = featured_items[0] if featured_items else None
     else:
         window_days = FEATURED_MOVER_LOOKBACK_DAYS[period]
-        ranked_items = await _rank_period_candidates(
+        ranked_items, complete = await _rank_period_candidates(
             symbols,
             window_days=window_days,
             direction=direction,
@@ -542,7 +563,7 @@ async def _build_featured_mover_response(
             mover=None,
             historicalSeries=[],
             source="alpaca",
-        )
+        ), complete
 
     symbol = str(featured_item["symbol"]).strip().upper()
     metadata_map = _build_metadata_map([featured_item])
@@ -551,7 +572,8 @@ async def _build_featured_mover_response(
     if period == FeaturedMoverPeriod.day:
         try:
             chart_points = await fetch_intraday_close_series(symbol, asset_class=asset_class)
-        except Exception:
+        except Exception as exc:
+            complete = _confirmed_no_history(exc)
             chart_points = []
     else:
         chart_points = featured_item.get("_historical_series") or []
@@ -563,7 +585,9 @@ async def _build_featured_mover_response(
                     start=date.today() - timedelta(days=window_days - 1),
                     end=date.today(),
                 )
-            except Exception:
+            except Exception as exc:
+                if not _confirmed_no_history(exc):
+                    complete = False
                 chart_points = []
 
     valid_chart_points = [
@@ -580,7 +604,7 @@ async def _build_featured_mover_response(
             mover=None,
             historicalSeries=[],
             source="alpaca",
-        )
+        ), complete
 
     return FeaturedMoverResponse(
         period=period,
@@ -590,7 +614,7 @@ async def _build_featured_mover_response(
         mover=_build_featured_mover(featured_item, metadata_map),
         historicalSeries=_build_featured_series(valid_chart_points),
         source="alpaca",
-    )
+    ), complete
 
 
 async def get_market_movers(limit: int = 5) -> MoversResponse:
@@ -610,9 +634,11 @@ async def get_market_movers(limit: int = 5) -> MoversResponse:
             if now - cached_at < MOVERS_CACHE_TTL_SECONDS:
                 return payload
 
-        payload = await _build_market_movers(limit)
-        _movers_cache[limit] = (time.time(), payload)
-        _prune_movers_cache()
+        payload, complete = await _build_market_movers(limit)
+        # A failed fallback must not hide a valid mover for the full response TTL.
+        if complete:
+            _movers_cache[limit] = (time.time(), payload)
+            _prune_movers_cache()
         return payload
 
 
@@ -640,11 +666,12 @@ async def get_featured_mover(
             if now - cached_at < cache_ttl:
                 return payload
 
-        payload = await _build_featured_mover_response(
+        payload, complete = await _build_featured_mover_response(
             period=period,
             direction=direction,
             asset=asset,
         )
-        _featured_mover_cache[cache_key] = (time.time(), payload)
-        _prune_featured_mover_cache()
+        if complete:
+            _featured_mover_cache[cache_key] = (time.time(), payload)
+            _prune_featured_mover_cache()
         return payload

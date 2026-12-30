@@ -149,7 +149,15 @@ async def get_chart_readiness_batch(
         except Exception:
             history_map = {}
         for symbol in missing:
-            readiness = classify_history_readiness(symbol, history_map.get(symbol, []), end_date=end)
+            # An absent result is inconclusive. An explicit empty history is a
+            # completed lookup and still qualifies for negative caching.
+            history = history_map.get(symbol)
+            if history is None:
+                result[symbol] = ChartReadinessMetadata(
+                    unavailableReason="Historical data could not be verified."
+                )
+                continue
+            readiness = classify_history_readiness(symbol, history, end_date=end)
             result[symbol] = readiness
             _readiness_cache[_cache_key(symbol, end)] = (time.time(), readiness.model_copy(deep=True))
         _prune_cache()

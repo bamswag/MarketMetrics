@@ -24,6 +24,7 @@ def _points(*, end: date, days: int, spacing: int = 1, base: float = 100.0):
 class ChartReadinessTests(unittest.TestCase):
     def setUp(self):
         chart_readiness._readiness_cache.clear()
+        self.addCleanup(chart_readiness._readiness_cache.clear)
 
     @patch("app.services.chart_readiness.get_symbol_asset_class", return_value="us_equity")
     @patch("app.services.chart_readiness.get_symbol_metadata")
@@ -107,6 +108,55 @@ class ChartReadinessTests(unittest.TestCase):
         mock_fetch.side_effect = RuntimeError("provider unavailable")
         failed = asyncio.run(get_chart_readiness_batch(["AAPL"], end_date=end))
         self.assertFalse(failed["AAPL"].chartReady)
+        self.assertEqual(failed["AAPL"].unavailableReason, "Historical data could not be verified.")
+        mock_fetch.side_effect = None
+        recovered = asyncio.run(get_chart_readiness_batch(["AAPL"], end_date=end))
+        self.assertTrue(recovered["AAPL"].chartReady)
+        self.assertEqual(mock_fetch.await_count, 3)
+
+    @patch("app.services.chart_readiness.get_symbol_asset_class", return_value="us_equity")
+    @patch("app.services.chart_readiness.get_symbol_metadata")
+    @patch("app.services.chart_readiness.fetch_daily_close_series_batch", new_callable=AsyncMock)
+    def test_partial_batch_only_retries_unverified_symbols(self, fetch, metadata, _asset_class):
+        metadata.return_value = {"status": "active", "tradable": True}
+        end = date(2026, 10, 12)
+        points = _points(end=end, days=10)
+        fetch.side_effect = [
+            {"AAPL": points, "MSFT": points[:2], "NVDA": []},
+            {"AMD": points},
+        ]
+        symbols = ["AAPL", "MSFT", "NVDA", "AMD"]
+        first = asyncio.run(get_chart_readiness_batch(symbols, end_date=end))
+        self.assertTrue(first["AAPL"].chartReady)
+        self.assertIn("Not enough", first["MSFT"].unavailableReason)
+        self.assertIn("Not enough", first["NVDA"].unavailableReason)
+        self.assertEqual(first["AMD"].unavailableReason, "Historical data could not be verified.")
+        second = asyncio.run(get_chart_readiness_batch(symbols, end_date=end))
+        self.assertTrue(second["AMD"].chartReady)
+        self.assertEqual(fetch.await_args.args[0], ["AMD"])
+        self.assertEqual(fetch.await_count, 2)
+
+    @patch("app.services.chart_readiness.get_symbol_asset_class", return_value="us_equity")
+    @patch("app.services.chart_readiness.get_symbol_metadata")
+    @patch("app.services.chart_readiness.fetch_daily_close_series_batch", new_callable=AsyncMock)
+    def test_negative_cache_expires_and_stays_bounded(self, fetch, metadata, _asset_class):
+        metadata.return_value = {"status": "active", "tradable": True}
+        end = date(2026, 10, 12)
+        symbols = ["AAPL", "MSFT", "AMD"]
+        fetch.return_value = {symbol: [] for symbol in symbols}
+        with patch.object(chart_readiness, "READINESS_CACHE_MAX_SIZE", 2):
+            asyncio.run(get_chart_readiness_batch(symbols, end_date=end))
+            self.assertLessEqual(len(chart_readiness._readiness_cache), 2)
+        key = next(iter(chart_readiness._readiness_cache))
+        cached_at, value = chart_readiness._readiness_cache[key]
+        fetch.return_value = {key[0]: _points(end=end, days=10)}
+        with patch("app.services.chart_readiness.time.time", return_value=cached_at + 899):
+            cached = asyncio.run(get_chart_readiness_batch([key[0]], end_date=end))
+        self.assertFalse(cached[key[0]].chartReady)
+        with patch("app.services.chart_readiness.time.time", return_value=cached_at + 900):
+            recovered = asyncio.run(get_chart_readiness_batch([key[0]], end_date=end))
+        self.assertTrue(recovered[key[0]].chartReady)
+        self.assertEqual(fetch.await_count, 2)
 
 
 if __name__ == "__main__":
