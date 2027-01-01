@@ -94,7 +94,7 @@ def downgrade() -> None:
         )
         batch_op.create_check_constraint(
             "ck_price_alert_target_price_positive",
-            "targetPrice > 0",
+            '"targetPrice" > 0',
         )
         batch_op.create_unique_constraint(
             "uq_price_alert_user_symbol_condition_target",
