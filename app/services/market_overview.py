@@ -591,7 +591,9 @@ async def _build_featured_mover_response(
             continue
         if not complete:
             title = title.replace("Top ", "Best available ", 1)
-        elif index:
+        elif index and (period, direction, asset) != (
+            FeaturedMoverPeriod.week, FeaturedMoverDirection.gainer, FeaturedMoverAsset.all,
+        ):
             title = title.replace("Top ", "Top chartable ", 1)
         return FeaturedMoverResponse(
             period=period,
@@ -601,6 +603,7 @@ async def _build_featured_mover_response(
             mover=_build_featured_mover(candidate, _build_metadata_map([candidate])),
             historicalSeries=_build_featured_series(points),
             partial=not complete,
+            chartableOnly=bool(index),
         ), complete
 
     if period == FeaturedMoverPeriod.week and candidates:

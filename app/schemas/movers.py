@@ -70,6 +70,7 @@ class FeaturedMoverSeriesPoint(BaseModel):
 
 class FeaturedMoverResponse(BaseModel):
     partial: bool = False
+    chartableOnly: bool = False
     period: FeaturedMoverPeriod
     direction: FeaturedMoverDirection
     asset: FeaturedMoverAsset

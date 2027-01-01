@@ -146,7 +146,9 @@ export async function installFixtures(context, origin) {
           ? { ...stock, symbol: 'MSFT', name: 'Microsoft', price: 150, change_percent: '-5.66%', change_amount: -9 }
           : { ...stock, change_percent: '+6%', change_amount: 9 }
         return send({
-          ...selection, title: selection.direction === 'loser' ? 'Top loser' : 'Top gainer',
+          ...selection,
+          title: featured.partial ? 'Best available gainer' : `Top ${selection.direction}${selection.period === 'week' ? ' this week' : ''}`,
+          chartableOnly: featured.chartableOnly,
           mover: empty ? null : mover, historicalSeries: empty ? [] : history, source: 'fixture', partial: featured.partial,
         })
       }

@@ -145,10 +145,14 @@ for (const width of [320, 1440]) {
 }
 
 test('four-session holiday chart draws a line and follows the selected filters', async t => {
-  const { page, calls } = await open(t, 390, 'dark')
+  const { page, calls, featured } = await open(t, 390, 'dark')
+  featured.chartableOnly = true
   await page.goto(origin + '/')
   const card = page.locator('.featured-mover-shell')
   await card.getByText(/AAPL week chart/).waitFor({ state: 'attached' })
+  await card.getByText('Top gainer this week', { exact: true }).waitFor()
+  await card.getByText('Ranked among movers with usable chart history.').waitFor()
+  await checkLayout(page, 'dark')
   const line = card.locator('path.recharts-area-curve')
   await line.waitFor()
   assert.ok(await line.evaluate(el => el.getTotalLength() > 0))
@@ -194,6 +198,7 @@ for (const width of [320, 1440]) {
     featured.partial = true
     await button(card, 'Retry featured mover').click()
     await card.getByText(/Partial data/).waitFor()
+    await card.getByText('Best available gainer').waitFor()
     await card.locator('path.recharts-area-curve').waitFor()
     featured.partial = false
     await button(card, 'Retry featured mover').click()

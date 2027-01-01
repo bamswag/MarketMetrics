@@ -314,7 +314,8 @@ class HomepageMoverTests(BaseAPITestCase):
                 self.assertEqual(result.mover.change_percent, "10.00%")
                 self.assertEqual([point.close for point in result.historicalSeries], [100, 101, 102, 103, 104])
                 self.assertFalse(result.partial)
-                self.assertIn("chartable", result.title)
+                self.assertEqual(result.title, "Top gainer this week")
+                self.assertTrue(result.chartableOnly)
 
     def test_missing_quotes_do_not_cache_partial_or_empty_results(self):
         self.fetch_snapshots.side_effect = [{}, {"AAPL": {"price": 110}}, {"NVDA": {"price": 130}, "AAPL": {"price": 110}}]

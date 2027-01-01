@@ -225,6 +225,7 @@ export type FeaturedMoverSelection = {
 
 export type FeaturedMoverResponse = {
   partial?: boolean
+  chartableOnly?: boolean
   period: FeaturedMoverPeriod
   direction: FeaturedMoverDirection
   asset: FeaturedMoverAsset

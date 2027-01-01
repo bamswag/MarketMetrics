@@ -102,6 +102,24 @@ class ForecastModelCacheTests(unittest.TestCase):
 
 @unittest.skipUnless(ML_DEPENDENCIES_AVAILABLE, "ML dependencies are not installed")
 class RecursiveForecastFeatureTests(unittest.TestCase):
+    def test_recursive_zero_volume_keeps_finite_features(self):
+        from app.forecasting.feature_engineering import RecursiveSymbolFeatureState
+
+        rows = _generate_synthetic_rows(date(2022, 1, 3), 420, 100.0, 0.0018)
+        rows[-14]["volume"] = 0
+        state = RecursiveSymbolFeatureState(rows, symbol="ETH/USD")
+        self.assertEqual(state.latest_snapshot()["day_of_week"], rows[-1]["date"].weekday())
+        self.assertGreater(state.latest_snapshot()["volume_std_20d"], 0)
+        state.append({**rows[-1], "date": rows[-1]["date"] + timedelta(days=1)})
+        features = state.latest_snapshot()
+        self.assertEqual(features["volume_change_1d"], 0)
+        self.assertGreater(features["volume_std_20d"], 0)
+        for step in range(1, 22):
+            state.append({**rows[-1], "date": rows[-1]["date"] + timedelta(days=step + 1),
+                          "close": rows[-1]["close"] + step, "volume": 0})
+        self.assertEqual(state.latest_snapshot()["relative_volume_20"], 0)
+        self.assertEqual(state.latest_snapshot()["volume_change_1d"], 0)
+
     def test_inference_frame_preserves_order_values_and_missing_defaults(self):
         import pandas as pd
         from app.forecasting import training
@@ -319,6 +337,55 @@ class ForecastConcurrencyTests(unittest.TestCase):
 
 @unittest.skipUnless(ML_DEPENDENCIES_AVAILABLE, "ML dependencies are not installed")
 class PredictionPipelineTests(BaseAPITestCase):
+    def test_crypto_forecast_uses_calendar_days_and_handles_zero_volume(self):
+        import joblib
+        from app.forecasting import training
+        from app.forecasting.feature_engineering import build_latest_symbol_feature_snapshot
+
+        rows = self._mock_bars_for_symbol("AAPL")
+        for index, row in enumerate(rows):
+            row["date"] = date(2026, 12, 31) - timedelta(days=len(rows) - index - 1)
+        rows[-14]["volume"] = 0
+        rows[-3]["volume"] = 0
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"PREDICTION_MODEL_DIR": root}):
+            version = Path(root, "crypto-test")
+            version.mkdir()
+            joblib.dump(_SlowForecastModel(), version / "model.joblib")
+            metadata = {
+                "featureColumns": list(build_latest_symbol_feature_snapshot(rows, symbol="ETH/USD")),
+                "modelVersion": version.name, "trainedThroughDate": "2026-03-19",
+                "metrics": {"maePrice": 1, "rmsePrice": 2, "maeReturn": 1, "directionalAccuracy": 0.5},
+            }
+            (version / "metadata.json").write_text(json.dumps(metadata))
+            with (
+                patch.object(training, "fetch_daily_bar_rows") as fetch,
+                patch.object(training, "fetch_market_calendar") as calendar,
+            ):
+                def history(symbol, **kwargs):
+                    if symbol in ("ETH/USD", "BTC/USD"):
+                        return rows
+                    return self._mock_bars_for_symbol(symbol)
+
+                fetch.side_effect = history
+                headers = self.auth_headers(self.register_and_login())
+                for symbol in ("ETH/USD", "BTC/USD"):
+                    request = {"symbol": symbol, "horizonDays": 14, "modelVersion": version.name}
+                    guest = self.client.post("/predict/forecast", json=request)
+                    self.assertEqual(guest.status_code, 200, guest.text)
+                    signed = self.client.post("/predict/forecast", json=request, headers=headers)
+                    self.assertEqual(guest.json(), signed.json())
+                    self.assertEqual(
+                        [point["date"] for point in guest.json()["forecastSeries"]],
+                        [(date(2027, 1, 1) + timedelta(days=i)).isoformat() for i in range(14)],
+                    )
+                calendar.assert_not_awaited()
+                self.assertEqual(self.client.get("/simulate/history", headers=headers).json(), [])
+                fetch.side_effect = None
+                fetch.return_value = []
+                missing = self.client.post("/predict/forecast", json=request)
+                self.assertEqual(missing.status_code, 400)
+                self.assertIn("historical", missing.json()["detail"])
+
     def test_guest_forecast_matches_authenticated_forecast_without_history(self):
         request = {"symbol": "AAPL", "horizonDays": 1}
         with patch(

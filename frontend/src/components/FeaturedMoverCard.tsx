@@ -255,6 +255,9 @@ export function FeaturedMoverCard({ onDirectionChange }: FeaturedMoverCardProps)
       <p className="section-label" data-scroll-reveal="rise">
         {mover ? title : 'Featured mover'}
       </p>
+      {mover && activeFeatured?.chartableOnly && (
+        <p className="panel-note">Ranked among movers with usable chart history.</p>
+      )}
 
       <div className="featured-mover-controls" data-scroll-stagger>
         <CompactSelect

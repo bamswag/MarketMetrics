@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from app.core.config import settings
+from app.core.errors import NO_HISTORY
 from app.forecasting.feature_engineering import (
     RecursiveSymbolFeatureState,
     TARGET_HORIZONS,
@@ -1297,13 +1298,20 @@ async def predict_forecast(request: PredictionRequest) -> PredictionResponse:
             end=end_date,
             asset_class=asset_class,
         )
-        benchmark_rows = await _fetch_symbol_histories(BENCHMARK_SYMBOLS, start=start_date, end=end_date)
+        if not symbol_rows:
+            raise AlpacaMarketDataError(NO_HISTORY)
+        last_date = symbol_rows[-1]["date"]
+        benchmark_end = min(end_date, last_date) if asset_class == "crypto" else end_date
+        benchmark_rows = await _fetch_symbol_histories(BENCHMARK_SYMBOLS, start=start_date, end=benchmark_end)
     except AlpacaMarketDataError:
         raise
     except Exception as exc:
         raise PredictionModelError("Unable to load historical market data. Please try again.") from exc
 
-    forecast_dates = await _forecast_dates(symbol_rows[-1]["date"], request.horizonDays)
+    if asset_class == "crypto":
+        forecast_dates = [last_date + timedelta(days=day) for day in range(1, request.horizonDays + 1)]
+    else:
+        forecast_dates = await _forecast_dates(last_date, request.horizonDays)
     result, metadata, feature_importances, interval_calibration = await run_forecast_job(
         _infer_forecast, model_key, request.horizonDays, symbol, symbol_rows, benchmark_rows, forecast_dates
     )

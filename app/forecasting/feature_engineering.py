@@ -82,6 +82,7 @@ def compute_close_features(
     prefix: str = "",
     include_target: bool = True,
     target_horizons: Sequence[int] = TARGET_HORIZONS,
+    allow_zero_volume: bool = False,
 ):
     pd, np = _require_dataframe_modules()
 
@@ -127,7 +128,12 @@ def compute_close_features(
     enriched[f"{prefix}body_pct"] = body_pct
     enriched[f"{prefix}upper_wick_pct"] = upper_wick / close.replace(0, np.nan)
     enriched[f"{prefix}lower_wick_pct"] = lower_wick / close.replace(0, np.nan)
-    enriched[f"{prefix}volume_change_1d"] = volume.pct_change()
+    volume_changes = volume.pct_change()
+    if allow_zero_volume:
+        # A zero denominator has no defined percentage change. Use the model's
+        # neutral feature default without dropping the latest price observation.
+        volume_changes = volume_changes.mask(volume.shift(1) == 0, 0.0)
+    enriched[f"{prefix}volume_change_1d"] = volume_changes
     enriched[f"{prefix}true_range_ratio"] = true_range_ratio
     enriched[f"{prefix}atr_ratio_14"] = true_range.rolling(14).mean() / close.replace(0, np.nan)
 
@@ -138,7 +144,7 @@ def compute_close_features(
         enriched[f"{prefix}volatility_{window}d"] = daily_return.rolling(window).std() * np.sqrt(252)
         enriched[f"{prefix}range_mean_{window}d"] = candle_range_pct.rolling(window).mean()
         enriched[f"{prefix}range_std_{window}d"] = candle_range_pct.rolling(window).std()
-        enriched[f"{prefix}volume_std_{window}d"] = volume.pct_change().rolling(window).std()
+        enriched[f"{prefix}volume_std_{window}d"] = volume_changes.rolling(window).std()
 
     for window in (5, 10, 20, 50):
         sma = close.rolling(window).mean()
@@ -149,8 +155,11 @@ def compute_close_features(
         enriched[f"{prefix}ema_ratio_{span}"] = (close / ema) - 1
 
     for window in (5, 20):
-        avg_volume = volume.rolling(window).mean().replace(0, np.nan)
-        enriched[f"{prefix}relative_volume_{window}"] = volume / avg_volume
+        avg_volume = volume.rolling(window).mean()
+        relative_volume = volume / avg_volume.replace(0, np.nan)
+        enriched[f"{prefix}relative_volume_{window}"] = (
+            relative_volume.mask(avg_volume == 0, 0.0) if allow_zero_volume else relative_volume
+        )
 
     enriched[f"{prefix}rsi_14"] = _compute_rsi(close, 14)
     macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
@@ -315,7 +324,9 @@ def build_latest_symbol_feature_snapshot(
     symbol: str,
     symbol_feature_symbols: Optional[Sequence[str]] = None,
 ) -> Dict[str, float]:
-    frame = compute_close_features(rows_to_frame(symbol_rows), include_target=False)
+    frame = compute_close_features(
+        rows_to_frame(symbol_rows), include_target=False, allow_zero_volume="/" in symbol,
+    )
     frame["history_index"] = range(len(frame))
     frame = frame[frame["history_index"] >= 252].dropna().reset_index(drop=True)
     if frame.empty:
@@ -386,7 +397,7 @@ class RecursiveSymbolFeatureState:
 
         returns = [(closes[index] / closes[index - 1]) - 1 for index in range(1, len(closes))]
         volume_changes = [
-            (volumes[index] / volumes[index - 1]) - 1
+            (volumes[index] / volumes[index - 1]) - 1 if volumes[index - 1] else 0.0
             for index in range(1, len(volumes))
         ]
         ranges = [max(high - low, 0.0) for high, low in zip(highs, lows)]
@@ -436,7 +447,8 @@ class RecursiveSymbolFeatureState:
         for span in (5, 10, 20):
             latest[f"ema_ratio_{span}"] = (close / self._ema[span]) - 1
         for window in (5, 20):
-            latest[f"relative_volume_{window}"] = volumes[-1] / mean(volumes[-window:])
+            average_volume = mean(volumes[-window:])
+            latest[f"relative_volume_{window}"] = volumes[-1] / average_volume if average_volume else 0.0
 
         deltas = [closes[index] - closes[index - 1] for index in range(len(closes) - 14, len(closes))]
         average_gain = mean([max(delta, 0.0) for delta in deltas])
